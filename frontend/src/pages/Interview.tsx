@@ -303,7 +303,8 @@ export default function Interview() {
 
   const startCameraClip = camera.startClip;
   const startQuestionClip = useCallback((questionId: number) => {
-    if (startCameraClip() && presenceEnabled) beginSegment(questionId);
+    const startedAt = startCameraClip();
+    if (startedAt !== undefined && presenceEnabled) beginSegment(questionId, startedAt);
   }, [startCameraClip, beginSegment, presenceEnabled]);
 
   const currentLine = useCallback((): SpokenLine | null => {

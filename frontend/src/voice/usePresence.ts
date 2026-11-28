@@ -69,10 +69,10 @@ export function usePresence() {
     if (!answering) endSpan();
   }, [endSpan]);
 
-  const beginSegment = useCallback((questionId: number) => {
+  const beginSegment = useCallback((questionId: number, startedAt = performance.now()) => {
     if (segmentRef.current?.questionId === questionId) return;
     endSpan();
-    segmentRef.current = { questionId, startedAt: performance.now(), spans: [] };
+    segmentRef.current = { questionId, startedAt, spans: [] };
   }, [endSpan]);
 
   const endSegment = useCallback((): PresenceSegment | null => {
@@ -154,7 +154,8 @@ export function usePresence() {
       if (runtimeRef.current !== runtime || document.hidden) return;
       const timestamp = performance.now();
       if (timestamp >= nextFrameAt) {
-        nextFrameAt = timestamp + interval;
+        // Keep the cadence anchored when the camera delivers a frame a little late.
+        nextFrameAt = timestamp - nextFrameAt < interval ? nextFrameAt + interval : timestamp + interval;
         if (!pending && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime !== lastMediaTime) {
           lastMediaTime = video.currentTime;
           const segment = answeringRef.current ? segmentRef.current : null;
