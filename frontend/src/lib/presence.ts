@@ -24,7 +24,10 @@ export function paceNote({ words, seconds, wpm }: DeliverySummary): string | nul
         : rounded <= EASY_MAX_WPM ? "easy to follow"
           : rounded <= TOUCH_FAST_MAX_WPM ? "a touch fast"
             : "fast";
-  return `Pace: ~${rounded} wpm, ${band}. ${EASY_MIN_WPM}–${EASY_MAX_WPM} is easy to follow.`;
+  const note = `Pace: ~${rounded} wpm, ${band}.`;
+  return rounded >= EASY_MIN_WPM && rounded <= EASY_MAX_WPM
+    ? note
+    : `${note} ${EASY_MIN_WPM}–${EASY_MAX_WPM} is easy to follow.`;
 }
 
 export function fillerNote({ filler_total, filler_per_minute, seconds, top_filler, fillers }: DeliverySummary): string {
