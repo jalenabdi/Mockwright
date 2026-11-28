@@ -15,8 +15,7 @@ if TYPE_CHECKING:
 class Recording(Base):
     """A video of the candidate answering one question.
 
-    The video itself lives on disk (see services/recording_store.py); this row
-    records where, so the database stays small.
+    This row stores metadata for a video on disk or in an object bucket.
     """
 
     __tablename__ = "recordings"
@@ -28,7 +27,7 @@ class Recording(Base):
     interview_question_id: Mapped[int] = mapped_column(
         ForeignKey("interview_questions.id", ondelete="CASCADE")
     )
-    # Path relative to the recordings folder, e.g. "3/12/q1.webm".
+    # Local path relative to RECORDINGS_DIR or an S3 object key.
     file_name: Mapped[str] = mapped_column(String(255))
     mime_type: Mapped[str] = mapped_column(String(100))
     size_bytes: Mapped[int]

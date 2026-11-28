@@ -21,23 +21,34 @@ function ListCard({ title, items }: { title: string; items: string[] }) {
   );
 }
 
+const VIDEO_LOAD_ERROR = "Couldn’t load the video for this answer.";
+
 /** Loads an answer's video only when its row is opened. */
 function AnswerVideo({ interviewId, questionId }: { interviewId: number; questionId: number }) {
   const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let objectUrl: string | null = null;
     let cancelled = false;
     api
-      .recording(interviewId, questionId)
-      .then((video) => {
+      .recordingUrl(interviewId, questionId)
+      .then(async ({ url: signedUrl }) => {
+        if (cancelled) return;
+        if (signedUrl) {
+          setUrl(signedUrl);
+          return;
+        }
+        const video = await api.recording(interviewId, questionId);
         if (cancelled) return;
         objectUrl = URL.createObjectURL(video);
         setUrl(objectUrl);
       })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
+      .catch((caught) => {
+        if (cancelled) return;
+        setError(caught instanceof ApiError && caught.status === 404
+          ? "This video is no longer available."
+          : VIDEO_LOAD_ERROR);
       });
     return () => {
       cancelled = true;
@@ -45,11 +56,19 @@ function AnswerVideo({ interviewId, questionId }: { interviewId: number; questio
     };
   }, [interviewId, questionId]);
 
-  if (failed) return <p className="mb-5 text-[14px] text-muted">Couldn’t load the video for this answer.</p>;
+  if (error) return <p className="mb-5 text-[14px] text-muted">{error}</p>;
   return (
     <div className="mb-5 aspect-[4/3] w-full max-w-[480px] overflow-hidden rounded-2xl border border-line bg-panel">
       {url ? (
-        <video src={url} controls playsInline preload="metadata" className="size-full object-cover" aria-label="Your recorded answer" />
+        <video
+          src={url}
+          controls
+          playsInline
+          preload="metadata"
+          onError={() => setError(VIDEO_LOAD_ERROR)}
+          className="size-full object-cover"
+          aria-label="Your recorded answer"
+        />
       ) : (
         <div className="flex size-full items-center justify-center">
           <Spinner className="size-5" />

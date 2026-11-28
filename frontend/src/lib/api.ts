@@ -15,6 +15,11 @@ export const WS_URL = API_URL.replace(/^http/, "ws");
 
 const TOKEN_KEY = "mockwright.token";
 export const UNAUTHORIZED_EVENT = "mockwright:unauthorized";
+const RECORDING_UPLOAD_DELAYS = [1000, 3000, 9000];
+
+type RecordingUpload =
+  | { mode: "server" }
+  | { mode: "direct"; url: string; method: "PUT"; headers: Record<string, string>; object_key: string };
 
 export type ExperienceLevel = "intern" | "entry-level" | "junior" | "senior";
 
@@ -216,6 +221,24 @@ async function requestJson<T>(path: string, options?: RequestOptions): Promise<T
   return (await response.json()) as T;
 }
 
+let pendingRecordingUploads = 0;
+
+function warnBeforeUnload(event: BeforeUnloadEvent): void {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+async function guardRecordingUpload(upload: () => Promise<void>): Promise<void> {
+  pendingRecordingUploads += 1;
+  if (pendingRecordingUploads === 1) window.addEventListener("beforeunload", warnBeforeUnload);
+  try {
+    await upload();
+  } finally {
+    pendingRecordingUploads -= 1;
+    if (pendingRecordingUploads === 0) window.removeEventListener("beforeunload", warnBeforeUnload);
+  }
+}
+
 export const api = {
   register: (email: string, password: string) =>
     requestJson<User & TokenResponse>("/auth/register", { json: { email, password }, auth: false }),
@@ -277,19 +300,53 @@ export const api = {
     await request(`/interviews/${id}`, { method: "DELETE" });
   },
 
-  uploadRecording: async (
+  uploadRecording: (
     interviewId: number,
     questionId: number,
     video: Blob,
     durationSeconds: number,
-  ): Promise<void> => {
+  ): Promise<void> => guardRecordingUpload(async () => {
     const seconds = Math.max(0, Math.round(durationSeconds * 10) / 10);
-    await request(`/interviews/${interviewId}/questions/${questionId}/recording?duration_seconds=${seconds}`, {
-      method: "PUT",
-      body: video,
-      contentType: video.type || "video/webm",
-    });
-  },
+    const path = `/interviews/${interviewId}/questions/${questionId}/recording`;
+    const mimeType = video.type || "video/webm";
+    let upload: RecordingUpload | undefined;
+    let uploaded = false;
+    for (const [attempt, delay] of RECORDING_UPLOAD_DELAYS.entries()) {
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      try {
+        upload ??= await requestJson<RecordingUpload>(`${path}/uploads`, {
+          json: { mime_type: mimeType, size_bytes: video.size },
+        });
+        if (upload.mode === "server") {
+          await request(`${path}?duration_seconds=${seconds}`, { method: "PUT", body: video, contentType: mimeType });
+        } else {
+          if (!uploaded) {
+            const response = await fetch(upload.url, {
+              method: upload.method,
+              headers: upload.headers,
+              body: video,
+              credentials: "omit",
+              redirect: "error",
+            });
+            if (!response.ok) throw new Error("Could not upload the recording.");
+            uploaded = true;
+          }
+          // A retry after PUT succeeds only needs to finish saving the same key.
+          await request(`${path}/uploads/complete`, {
+            json: { object_key: upload.object_key, duration_seconds: seconds },
+          });
+        }
+        return;
+      } catch (caught) {
+        if (attempt === RECORDING_UPLOAD_DELAYS.length - 1) throw caught;
+      }
+    }
+  }),
+
+  recordingUrl: (interviewId: number, questionId: number) =>
+    requestJson<{ url: string | null; mime_type: string; expires_in: number }>(
+      `/interviews/${interviewId}/questions/${questionId}/recording/url`,
+    ),
 
   recording: async (interviewId: number, questionId: number): Promise<Blob> => {
     const response = await request(`/interviews/${interviewId}/questions/${questionId}/recording`);
