@@ -82,14 +82,20 @@ class FakeGeminiModels:
     ],
 )
 @pytest.mark.parametrize("follow_up", [False, True])
-def test_interview_generation_uses_fallback_models_in_order(failure, follow_up):
+def test_interview_generation_uses_fallback_models_in_order(failure, follow_up, monkeypatch):
+    from backend.app.services import gemini
+
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key="", gemini_fallback_models=("backup", "last"),
+    ))
+
     class Models:
         calls = []
 
         def generate_content(self, *, model, contents, config):
             self.calls.append(model)
             assert 0 < config.http_options.timeout <= 15_000
-            if model != "gemini-2.5-flash":
+            if model != "last":
                 raise failure
             parsed = SimpleNamespace(question="What changed?", action="follow_up", follow_up="What changed?")
             return SimpleNamespace(parsed=parsed, text=None)
@@ -101,10 +107,16 @@ def test_interview_generation_uses_fallback_models_in_order(failure, follow_up):
         assert step.follow_up == "What changed?"
     else:
         assert generator.next_question(CONTEXT, []) == "What changed?"
-    assert models.calls == ["primary", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    assert models.calls == ["primary", "backup", "last"]
 
 
-def test_gemini_validation_error_does_not_try_fallback_models(caplog):
+def test_gemini_validation_error_does_not_try_fallback_models(caplog, monkeypatch):
+    from backend.app.services import gemini
+
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key="", gemini_fallback_models=("backup",),
+    ))
+
     class Models:
         calls = []
 

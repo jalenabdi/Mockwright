@@ -250,8 +250,11 @@ def test_gemini_feedback_prompt_includes_follow_ups():
 def test_feedback_retries_three_times_per_model_with_a_45_second_timeout(monkeypatch):
     from backend.app.services import gemini
 
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key="", gemini_fallback_models=("backup",),
+    ))
     delays = []
-    monkeypatch.setattr(gemini, "sleep", delays.append, raising=False)
+    monkeypatch.setattr(gemini, "sleep", delays.append)
 
     class Models:
         calls = []
@@ -265,7 +268,7 @@ def test_feedback_retries_three_times_per_model_with_a_45_second_timeout(monkeyp
     models = Models()
     generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=models), model="primary")
     assert generator.generate(CONTEXT, TURNS).total_score == 60
-    assert models.calls == [("primary", 45_000)] * 3 + [("gemini-3.5-flash-lite", 45_000)]
+    assert models.calls == [("primary", 45_000)] * 3 + [("backup", 45_000)]
     assert delays == [0.5, 1.0]
 
 
