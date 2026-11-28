@@ -1,0 +1,55 @@
+import type { DeliverySummary, QuestionWithAnswer } from "./api";
+
+// Below this pace, the answer is on the slow side.
+const TOUCH_SLOW_WPM = 110;
+// The easy-to-follow range starts here.
+const EASY_MIN_WPM = 130;
+// Above this pace, the answer is a touch fast.
+const EASY_MAX_WPM = 160;
+// Above this pace, the answer is fast.
+const TOUCH_FAST_MAX_WPM = 180;
+// A positive rate below one per minute gets its own wording so it never rounds to zero.
+const FILLER_RATE_MIN = 1;
+// "Most" means the top filler accounts for more than half of the observed fillers.
+const FILLER_MAJORITY = 0.5;
+// Comparing filler counts requires delivery data from at least two questions.
+const MIN_QUESTIONS_FOR_SUMMARY = 2;
+
+export function paceNote({ words, seconds, wpm }: DeliverySummary): string | null {
+  if (words <= 0 || seconds <= 0) return null;
+  const rounded = Math.round(wpm);
+  const band =
+    rounded < TOUCH_SLOW_WPM ? "on the slow side"
+      : rounded < EASY_MIN_WPM ? "a touch slow"
+        : rounded <= EASY_MAX_WPM ? "easy to follow"
+          : rounded <= TOUCH_FAST_MAX_WPM ? "a touch fast"
+            : "fast";
+  return `Pace: ~${rounded} wpm, ${band}. ${EASY_MIN_WPM}–${EASY_MAX_WPM} is easy to follow.`;
+}
+
+export function fillerNote({ filler_total, filler_per_minute, seconds, top_filler, fillers }: DeliverySummary): string {
+  if (filler_total === 0) return "Filler words: none detected.";
+
+  const rate = filler_per_minute < FILLER_RATE_MIN
+    ? "less than 1 per minute"
+    : `about ${Math.round(filler_per_minute)} per minute`;
+  const countNote = `Filler words: ${filler_total}${seconds > 0 ? ` (${rate})` : ""}.`;
+  if (!top_filler || filler_total === 1) return countNote;
+  const majority = fillers[top_filler] > filler_total * FILLER_MAJORITY;
+  return `${countNote} ${majority ? "Most were" : "Most common:"} “${top_filler}”.`;
+}
+
+export function presenceSummary(questions: readonly QuestionWithAnswer[]): string | null {
+  const measured = questions.flatMap(({ question_order, presence }) =>
+    presence?.delivery ? [{ order: question_order, count: presence.delivery.filler_total }] : [],
+  );
+  if (measured.length < MIN_QUESTIONS_FOR_SUMMARY) return null;
+
+  const most = Math.max(...measured.map(({ count }) => count));
+  if (most === 0) return "No filler words were detected across your measured answers.";
+  const leaders = measured.filter(({ count }) => count === most).map(({ order }) => `Q${order}`);
+  const labels = new Intl.ListFormat("en", { type: "conjunction" }).format(leaders);
+  return leaders.length === 1
+    ? `${labels} had the most filler words.`
+    : `${labels} tied for the most filler words.`;
+}
