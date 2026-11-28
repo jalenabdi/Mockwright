@@ -208,6 +208,24 @@ async function requestJson<T>(path: string, options?: RequestOptions): Promise<T
   return (await response.json()) as T;
 }
 
+let pendingRecordingUploads = 0;
+
+function warnBeforeUnload(event: BeforeUnloadEvent): void {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+async function guardRecordingUpload(upload: () => Promise<void>): Promise<void> {
+  pendingRecordingUploads += 1;
+  if (pendingRecordingUploads === 1) window.addEventListener("beforeunload", warnBeforeUnload);
+  try {
+    await upload();
+  } finally {
+    pendingRecordingUploads -= 1;
+    if (pendingRecordingUploads === 0) window.removeEventListener("beforeunload", warnBeforeUnload);
+  }
+}
+
 export const api = {
   register: (email: string, password: string) =>
     requestJson<User>("/auth/register", { json: { email, password }, auth: false }),
@@ -269,12 +287,12 @@ export const api = {
     await request(`/interviews/${id}`, { method: "DELETE" });
   },
 
-  uploadRecording: async (
+  uploadRecording: (
     interviewId: number,
     questionId: number,
     video: Blob,
     durationSeconds: number,
-  ): Promise<void> => {
+  ): Promise<void> => guardRecordingUpload(async () => {
     const seconds = Math.max(0, Math.round(durationSeconds * 10) / 10);
     const path = `/interviews/${interviewId}/questions/${questionId}/recording`;
     const mimeType = video.type || "video/webm";
@@ -310,7 +328,7 @@ export const api = {
         if (attempt === RECORDING_UPLOAD_DELAYS.length - 1) throw caught;
       }
     }
-  },
+  }),
 
   recording: async (interviewId: number, questionId: number): Promise<Blob> => {
     const response = await request(`/interviews/${interviewId}/questions/${questionId}/recording`);
