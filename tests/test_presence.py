@@ -59,6 +59,21 @@ def test_invalid_answer_delivery_is_rejected(client, auth_headers, start_intervi
     assert response.status_code == 422
 
 
+def test_answer_validation_response_redacts_the_raw_transcript(client, auth_headers, start_interview):
+    interview = start_interview()
+    transcript = "Um, a private interview transcript."
+    response = _answer(
+        client, auth_headers, interview,
+        delivery={"raw_transcript": transcript, "speaking_seconds": 2},
+    )
+    assert response.status_code == 422
+    assert transcript not in response.text
+    error, = response.json()["detail"]
+    assert error["loc"] == ["body", "delivery", "answer_seconds"]
+    assert error["type"] == "missing"
+    assert "input" not in error
+
+
 def test_delivery_is_saved_per_turn_and_replaces_an_existing_entry(
     client, auth_headers, start_interview, question_generator, session_factory
 ):
