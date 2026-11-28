@@ -129,7 +129,7 @@ function AnswerRow({
   );
 }
 
-type GenerationState = { kind: "idle" } | { kind: "generating" } | { kind: "error"; message: string; retryable: boolean };
+type GenerationState = { kind: "idle" } | { kind: "generating" } | { kind: "error"; message: string };
 
 export default function Feedback() {
   usePageTitle("Your Feedback");
@@ -149,16 +149,9 @@ export default function Feedback() {
       setReport(await api.createFeedback(interviewId));
       setGeneration({ kind: "idle" });
     } catch (caught) {
-      const status = caught instanceof ApiError ? caught.status : 0;
       setGeneration({
         kind: "error",
-        retryable: status !== 503,
-        message:
-          status === 503
-            ? "Feedback isn’t available yet because the AI service isn’t set up on this server. Your answers are saved, so come back once it is."
-            : caught instanceof Error
-              ? caught.message
-              : "Could not generate feedback right now.",
+        message: caught instanceof Error ? caught.message : "Could not generate feedback right now.",
       });
     } finally {
       inFlightRef.current = false;
@@ -232,7 +225,7 @@ export default function Feedback() {
         ) : generation.kind === "error" ? (
           <section className="card mt-10 flex flex-col items-start gap-5 p-8" role="alert">
             <p className="text-[17px] leading-relaxed text-fg/90">{generation.message}</p>
-            {generation.retryable && <Button onClick={generate}>Try Again</Button>}
+            <Button onClick={generate}>Try again</Button>
           </section>
         ) : (
           <section className="card mt-10 flex flex-col items-center gap-4 px-8 py-16 text-center" role="status">

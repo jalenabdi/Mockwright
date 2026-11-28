@@ -2,6 +2,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from google.genai import errors
+from httpx import ReadTimeout
 
 from backend.app.services.question_generator import (
     GeminiQuestionGenerator,
@@ -68,6 +70,66 @@ class FakeGeminiModels:
     def generate_content(self, *, model, contents, config):
         self.requests.append({"model": model, "contents": contents, "config": config})
         return SimpleNamespace(parsed=SimpleNamespace(question=self.question), text=None)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        errors.ServerError(503, {"error": {"message": "Overloaded"}}),
+        errors.ServerError(502, {"error": {"message": "Bad gateway"}}),
+        errors.ClientError(429, {"error": {"message": "Quota exceeded"}}),
+        ReadTimeout("Timed out"),
+    ],
+)
+@pytest.mark.parametrize("follow_up", [False, True])
+def test_interview_generation_uses_fallback_models_in_order(failure, follow_up, monkeypatch):
+    from backend.app.services import gemini
+
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key="", gemini_fallback_models=("backup", "last"),
+    ))
+
+    class Models:
+        calls = []
+
+        def generate_content(self, *, model, contents, config):
+            self.calls.append(model)
+            assert 0 < config.http_options.timeout <= 15_000
+            if model != "last":
+                raise failure
+            parsed = SimpleNamespace(question="What changed?", action="follow_up", follow_up="What changed?")
+            return SimpleNamespace(parsed=parsed, text=None)
+
+    models = Models()
+    generator = GeminiQuestionGenerator(client=SimpleNamespace(models=models), model="primary")
+    if follow_up:
+        step = generator.next_step(CONTEXT, ANSWERED, can_follow_up=True, is_last=False)
+        assert step.follow_up == "What changed?"
+    else:
+        assert generator.next_question(CONTEXT, []) == "What changed?"
+    assert models.calls == ["primary", "backup", "last"]
+
+
+def test_gemini_validation_error_does_not_try_fallback_models(caplog, monkeypatch):
+    from backend.app.services import gemini
+
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key="", gemini_fallback_models=("backup",),
+    ))
+
+    class Models:
+        calls = []
+
+        def generate_content(self, *, model, contents, config):
+            self.calls.append(model)
+            raise errors.ClientError(400, {"error": {"message": "Invalid request"}})
+
+    models = Models()
+    generator = GeminiQuestionGenerator(client=SimpleNamespace(models=models), model="primary")
+    resilient = ResilientQuestionGenerator(generator, QuestionBank())
+    assert resilient.next_question(CONTEXT, []) in QuestionBank.QUESTIONS
+    assert models.calls == ["primary"]
+    assert "primary: 400" in caplog.text
 
 
 def test_gemini_generator_sends_settings_and_previous_answers_to_the_model():
@@ -208,3 +270,42 @@ def test_a_fast_gemini_call_is_not_hedged():
     generator = GeminiQuestionGenerator(client=SimpleNamespace(models=models), model="m", hedge_after=1)
     assert generator.next_question(CONTEXT, []) == "Quick question?"
     assert len(models.requests) == 1
+
+
+@pytest.mark.parametrize("follow_up", [False, True])
+def test_interview_generation_shares_one_deadline_across_fallback_models(monkeypatch, follow_up):
+    from backend.app.services import gemini, question_generator
+
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key="", gemini_fallback_models=("backup", "last"),
+    ))
+    monkeypatch.setattr(question_generator, "REQUEST_TIMEOUT_MS", 300)
+    release = threading.Event()
+    calls = []
+
+    class Models:
+        def generate_content(self, *, model, contents, config):
+            calls.append((model, config.http_options.timeout))
+            if model == "primary":
+                time.sleep(0.04)
+                raise errors.ServerError(503, {"error": {"message": "Overloaded"}})
+            release.wait(3)
+            parsed = SimpleNamespace(question="Too late?", action="follow_up", follow_up="Too late?")
+            return SimpleNamespace(parsed=parsed, text=None)
+
+    primary = GeminiQuestionGenerator(client=SimpleNamespace(models=Models()), model="primary", hedge_after=0.15)
+    generator = ResilientQuestionGenerator(primary, QuestionBank())
+    started = time.monotonic()
+    try:
+        if follow_up:
+            step = generator.next_step(CONTEXT, ANSWERED, can_follow_up=True, is_last=False)
+            assert step.follow_up is None
+            assert step.next_question in QuestionBank.QUESTIONS
+        else:
+            assert generator.next_question(CONTEXT, []) in QuestionBank.QUESTIONS
+        assert time.monotonic() - started < 1.0
+        assert [model for model, _ in calls] == ["primary", "backup", "backup"]
+        primary_timeout, backup_timeout, hedge_timeout = [timeout for _, timeout in calls]
+        assert 0 < hedge_timeout < backup_timeout < primary_timeout <= 300
+    finally:
+        release.set()

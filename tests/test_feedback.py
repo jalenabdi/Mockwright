@@ -2,7 +2,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from google.genai import errors
 
+from backend.app.config import get_settings
 from backend.app.main import app
 from backend.app.schemas.feedback import FeedbackReport, QuestionGrade
 from backend.app.services.gemini_feedback import (
@@ -243,3 +245,87 @@ def test_gemini_feedback_prompt_includes_follow_ups():
     turn = Turn(question="Q?", answer="A.", follow_ups=(Turn(question="Why?", answer="Because."),))
     prompt = build_prompt(CONTEXT, [turn])
     assert '"interviewer_follow_up": "Why?"' in prompt and '"candidate_answer": "Because."' in prompt
+
+
+def test_feedback_retries_three_times_per_model_with_a_45_second_timeout(monkeypatch):
+    from backend.app.services import gemini
+
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key="", gemini_fallback_models=("backup",),
+    ))
+    delays = []
+    monkeypatch.setattr(gemini, "sleep", delays.append)
+
+    class Models:
+        calls = []
+
+        def generate_content(self, *, model, contents, config):
+            self.calls.append((model, getattr(config.http_options, "timeout", None)))
+            if model == "primary":
+                raise errors.ServerError(503, {"error": {"message": "Overloaded"}})
+            return SimpleNamespace(parsed=_scores(), text=None)
+
+    models = Models()
+    generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=models), model="primary")
+    assert generator.generate(CONTEXT, TURNS).total_score == 60
+    assert models.calls == [("primary", 45_000)] * 3 + [("backup", 45_000)]
+    assert delays == [0.5, 1.0]
+
+
+def test_feedback_failure_logs_model_status_and_a_truncated_redacted_message(
+    client, auth_headers, completed_interview, monkeypatch, caplog,
+):
+    from backend.app.services import gemini
+
+    api_key = "fake-gemini-key-that-must-not-be-logged"
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key=api_key, gemini_fallback_models=(),
+    ))
+    monkeypatch.setattr(gemini, "sleep", lambda _: None, raising=False)
+
+    class Models:
+        def generate_content(self, *, model, contents, config):
+            raise errors.ServerError(503, {"error": {
+                "status": "UNAVAILABLE",
+                "message": f"Overloaded {api_key} " + "x" * 300 + " tail",
+            }})
+
+    generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=Models()), model=get_settings().gemini_model)
+    app.dependency_overrides[get_feedback_generator] = lambda: generator
+    interview_id = completed_interview["id"]
+    response = client.post(f"/interviews/{interview_id}/feedback", headers=auth_headers)
+
+    assert response.status_code == 502
+    prefix = f"Feedback generation failed for interview {interview_id} on {get_settings().gemini_model}: 503 UNAVAILABLE "
+    message = next(record.message.removeprefix(prefix) for record in caplog.records if record.message.startswith(prefix))
+    assert message.startswith("Overloaded [redacted]")
+    assert len(message) == 300
+    assert api_key not in caplog.text
+
+
+def test_feedback_retries_when_gemini_error_message_is_not_a_string(monkeypatch, caplog):
+    from backend.app.services import gemini
+
+    api_key = "fake-key-in-a-structured-message"
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key=api_key, gemini_fallback_models=(),
+    ))
+    monkeypatch.setattr(gemini, "sleep", lambda _: None)
+    responses = iter([
+        errors.ClientError(429, {"error": {"message": {"reason": "Quota exceeded", "key": api_key}}}),
+        errors.ServerError(503, {"error": {"message": ["Overloaded", api_key]}}),
+        SimpleNamespace(parsed=_scores(), text=None),
+    ])
+
+    class Models:
+        def generate_content(self, *, model, contents, config):
+            response = next(responses)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+    generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=Models()), model="primary")
+    assert generator.generate(CONTEXT, TURNS).total_score == 60
+    assert "primary: 429" in caplog.text and "Quota exceeded" in caplog.text
+    assert "primary: 503" in caplog.text and "Overloaded" in caplog.text
+    assert "[redacted]" in caplog.text and api_key not in caplog.text

@@ -102,7 +102,7 @@ These features may be added only after the required MVP is complete:
 - **ORM and Migrations:** SQLAlchemy 2 and Alembic
 - **Data Validation:** Pydantic
 - **Authentication:** JWT (PyJWT) and Argon2 password hashing (pwdlib)
-- **AI Questions and Feedback:** Gemini API (`google-genai`) with structured output. A request that stalls for 3 seconds is sent again and the first reply is used
+- **AI Questions and Feedback:** Gemini API (`google-genai`) with structured output. Stalled question and follow-up requests are hedged after 3 seconds. Retryable errors can also trigger model fallback.
 - **Resume Parsing:** `pypdf` for PDFs; Word (`.docx`) and text files are read with the standard library
 - **Live Voice:** Deepgram streaming speech-to-text (`nova-3`) and text-to-speech (`aura-2`), relayed over a FastAPI WebSocket
 - **Answer Recordings:** video files saved on the server's disk (`RECORDINGS_DIR`), with metadata in the database
@@ -296,6 +296,7 @@ SECRET_KEY=                  # python -c "import secrets; print(secrets.token_ur
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 GEMINI_API_KEY=              # writes the adaptive questions and scores feedback
 GEMINI_MODEL=gemini-3.1-flash-lite
+GEMINI_FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-2.5-flash
 DEEPGRAM_API_KEY=            # live transcription and spoken questions
 DEEPGRAM_STT_MODEL=nova-3
 DEEPGRAM_TTS_MODEL=aura-2-thalia-en
@@ -306,6 +307,8 @@ CORS_ORIGINS=http://localhost:5173
 Never commit the `.env` file or any API keys to GitHub.
 
 Without `GEMINI_API_KEY` the app still runs: questions come from the built-in question bank, and the feedback endpoint returns `503` until a key is added.
+
+`GEMINI_FALLBACK_MODELS` is a comma-separated list tried in order after `GEMINI_MODEL` on rate limits (429), server errors (5xx), or timeouts. Leave it empty to disable model fallback. Each question or follow-up decision has 15 seconds total across all Gemini models and attempts. Feedback uses a 45-second timeout per call and up to three attempts per model with exponential backoff.
 
 ### 5. Create the Database
 
