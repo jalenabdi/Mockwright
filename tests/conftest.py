@@ -9,7 +9,10 @@ os.environ["GEMINI_API_KEY"] = ""
 os.environ["DEEPGRAM_API_KEY"] = ""
 os.environ["RECORDINGS_BACKEND"] = "local"
 
+import boto3
 import pytest
+from botocore.config import Config
+from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
@@ -18,6 +21,21 @@ from sqlalchemy.pool import StaticPool
 from backend.app.database import get_db
 from backend.app.main import app
 from backend.app.models import Base
+
+
+@pytest.fixture
+def s3_stub():
+    client = boto3.client(
+        "s3",
+        endpoint_url="https://storage.example.invalid/storage/v1/s3",
+        region_name="auto",
+        aws_access_key_id="fake-key",
+        aws_secret_access_key="fake-secret",
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+    )
+    with Stubber(client) as stub:
+        yield client, stub
+        stub.assert_no_pending_responses()
 
 
 @pytest.fixture
