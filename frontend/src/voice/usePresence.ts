@@ -7,6 +7,7 @@ import {
 } from "./presenceConstants";
 import {
   calibrate, median, summarizePresence, type AnswerSpan, type Baseline, type CalibrationSample,
+  type PresenceReading,
 } from "./presenceMetrics";
 import type { PresenceWorkerReply, PresenceWorkerRequest } from "./presenceProtocol";
 
@@ -111,8 +112,11 @@ export function usePresence() {
     let interval = FRAME_INTERVAL_MS;
     let nextFrameAt = 0;
     let lastMediaTime = -1;
+    let lastHiddenAt = -Infinity;
     let windowStartedAt: number | undefined;
     let inferenceTimes: number[] = [];
+    let droppedFrames = 0;
+    const debug = new URLSearchParams(window.location.search).get("presenceDebug") === "1";
 
     const runtime: Runtime = {
       baseline: null,
@@ -161,6 +165,8 @@ export function usePresence() {
           pending = { timestamp, interval, segment, span: segment && spanRef.current };
           timeout = window.setTimeout(unavailable, FRAME_TIMEOUT_MS);
           void transferFrame(timestamp);
+        } else if (pending) {
+          droppedFrames += 1;
         }
       }
       scheduleFrame();
@@ -171,7 +177,7 @@ export function usePresence() {
       try {
         bitmap = await createImageBitmap(video);
         if (runtimeRef.current !== runtime) return;
-        if (document.hidden) {
+        if (document.hidden || timestamp < lastHiddenAt) {
           pending = null;
           clearTimeout(timeout);
           return;
@@ -193,18 +199,19 @@ export function usePresence() {
       }
       cancelFrame?.();
       cancelFrame = undefined;
+      lastHiddenAt = performance.now();
       endSpan();
       calibrationStartedAt = undefined;
       calibrationSamples = [];
       windowStartedAt = undefined;
       inferenceTimes = [];
+      droppedFrames = 0;
     }
 
-    function updateCalibration(reading: PresenceWorkerReply & { type: "sample" }, timestamp: number) {
-      if (!calibrating || document.hidden) return;
+    function updateCalibration({ face, pose }: PresenceReading, timestamp: number) {
+      if (!calibrating) return;
       const t = timestamp / 1000;
       calibrationStartedAt ??= t;
-      const { face, pose } = reading.reading;
       if (!face?.angles || pose === null) {
         calibrationSamples = [];
       } else if (pose) {
@@ -243,17 +250,29 @@ export function usePresence() {
           ...data.reading, t: (timestamp - segment.startedAt) / 1000, interval: frame.interval / 1000,
         });
       }
-      if (document.hidden) return;
-      updateCalibration(data, timestamp);
+      if (document.hidden || timestamp < lastHiddenAt) return;
+      updateCalibration(data.reading, timestamp);
       windowStartedAt ??= timestamp;
       inferenceTimes.push(data.inferenceMs);
-      if (timestamp - windowStartedAt < PERFORMANCE_WINDOW_MS) return;
-      const slow = median(inferenceTimes) > SLOW_INFERENCE_MS;
+      const elapsed = timestamp - windowStartedAt;
+      if (elapsed < PERFORMANCE_WINDOW_MS) return;
+      const medianInferenceMs = median(inferenceTimes);
+      if (debug) {
+        console.debug("[Presence]", {
+          fps: Number(((inferenceTimes.length - 1) * 1000 / elapsed).toFixed(2)),
+          medianInferenceMs: Number(medianInferenceMs.toFixed(1)),
+          droppedFrames,
+        });
+      }
       windowStartedAt = undefined;
       inferenceTimes = [];
-      if (!slow) return;
+      droppedFrames = 0;
+      if (medianInferenceMs <= SLOW_INFERENCE_MS) return;
       if (interval === SLOW_FRAME_INTERVAL_MS) unavailable();
-      else interval = SLOW_FRAME_INTERVAL_MS;
+      else {
+        interval = SLOW_FRAME_INTERVAL_MS;
+        nextFrameAt = timestamp + interval;
+      }
     };
     worker.onerror = (event) => {
       event.preventDefault();

@@ -132,7 +132,7 @@ function countHeadMoves(readings: readonly TimedObservation<HeadAngles | null>[]
 
 export function summarizePresence(spans: readonly AnswerSpan[], baseline: Baseline | null): PresenceVisionIn | null {
   let sampled = 0;
-  let visible = 0;
+  let faceSeconds = 0;
   let gazeSampled = 0;
   let eyeContact = 0;
   let postureSampled = 0;
@@ -147,7 +147,7 @@ export function summarizePresence(spans: readonly AnswerSpan[], baseline: Baseli
       const duration = reading.end - reading.t;
       sampled += duration;
       const face = reading.value;
-      if (face) visible += duration;
+      if (face) faceSeconds += duration;
       if (!face?.angles || face.gaze === null) return { ...reading, value: null };
       const looking = Math.abs(face.angles.yaw - (baseline?.yaw ?? 0)) <= EYE_CONTACT_ANGLE_LIMIT &&
         Math.abs(face.angles.pitch - (baseline?.pitch ?? 0)) <= EYE_CONTACT_ANGLE_LIMIT &&
@@ -177,7 +177,7 @@ export function summarizePresence(spans: readonly AnswerSpan[], baseline: Baseli
   }
 
   if (sampled === 0) return null;
-  const faceVisibleRatio = visible / sampled;
+  const faceVisibleRatio = faceSeconds / sampled;
   const reportGaze = faceVisibleRatio >= FACE_VISIBLE_MIN && gazeSampled > 0;
   const moments = [...slouchMoments, ...(reportGaze ? lookAwayMoments : [])]
     .sort((a, b) => b.duration - a.duration || a.t - b.t)
