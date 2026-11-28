@@ -59,3 +59,12 @@ def test_delivery_uses_speech_time_when_available(speaking, timer, seconds, sour
     report = aggregate_delivery([turn])
     assert report["wpm"] == wpm
     assert report["filler_per_minute"] == (wpm / 3)
+
+
+def test_subsecond_duration_uses_a_one_second_floor_for_rates():
+    turn = measure_turn(None, "Um, I shipped it.", 5e-324, 5)
+    report = aggregate_delivery([turn])
+
+    assert report["seconds"] == 5e-324
+    assert report["wpm"] == 180
+    assert report["filler_per_minute"] == 60

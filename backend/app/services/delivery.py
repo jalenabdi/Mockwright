@@ -111,6 +111,8 @@ def aggregate_delivery(turns: Sequence[DeliveryTurn]) -> DeliverySummary | None:
         return None
     words = sum(turn["words"] for turn in turns)
     seconds = sum(turn["seconds"] for turn in turns)
+    # Preserve the measured duration while bounding rates from tiny samples.
+    rate_seconds = max(seconds, 1.0)
     fillers: Counter[str] = Counter()
     for turn in turns:
         fillers.update(turn["fillers"])
@@ -118,10 +120,10 @@ def aggregate_delivery(turns: Sequence[DeliveryTurn]) -> DeliverySummary | None:
     return {
         "words": words,
         "seconds": seconds,
-        "wpm": words * 60 / seconds if seconds else 0,
+        "wpm": words * 60 / rate_seconds if seconds else 0,
         "seconds_source": "speech" if all(turn["seconds_source"] == "speech" for turn in turns) else "timer",
         "filler_total": filler_total,
-        "filler_per_minute": filler_total * 60 / seconds if seconds else 0,
+        "filler_per_minute": filler_total * 60 / rate_seconds if seconds else 0,
         "fillers": dict(fillers),
         "top_filler": min(fillers, key=lambda term: (-fillers[term], term)) if fillers else None,
     }
