@@ -2,6 +2,14 @@
 
 export const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 
+let wakeStarted = false;
+
+export function wakeServer(): void {
+  if (wakeStarted) return;
+  wakeStarted = true;
+  void fetch(`${API_URL}/health`, { cache: "no-store" }).catch(() => undefined);
+}
+
 /** ws:// or wss:// version of the API URL, for the voice socket. */
 export const WS_URL = API_URL.replace(/^http/, "ws");
 
@@ -13,6 +21,11 @@ export type ExperienceLevel = "intern" | "entry-level" | "junior" | "senior";
 export interface User {
   id: number;
   email: string;
+}
+
+interface TokenResponse {
+  access_token: string;
+  token_type: string;
 }
 
 export interface Question {
@@ -205,10 +218,10 @@ async function requestJson<T>(path: string, options?: RequestOptions): Promise<T
 
 export const api = {
   register: (email: string, password: string) =>
-    requestJson<User>("/auth/register", { json: { email, password }, auth: false }),
+    requestJson<User & TokenResponse>("/auth/register", { json: { email, password }, auth: false }),
 
   login: (email: string, password: string) =>
-    requestJson<{ access_token: string; token_type: string }>("/auth/token", {
+    requestJson<TokenResponse>("/auth/token", {
       form: { username: email, password },
       auth: false,
     }),

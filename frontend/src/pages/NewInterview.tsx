@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 
 import { AppHeader } from "../components/AppHeader";
 import { Button, ErrorNote, Spinner } from "../components/ui";
-import { api, type ExperienceLevel, type SavedResume } from "../lib/api";
+import { api, wakeServer, type ExperienceLevel, type SavedResume } from "../lib/api";
 import { formatDate, LEVELS, usePageTitle } from "../lib/format";
 
 const MAX_RESUME_BYTES = 5 * 1024 * 1024;
@@ -134,6 +134,7 @@ export default function NewInterview() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    wakeServer();
     let cancelled = false;
     api
       .resume()

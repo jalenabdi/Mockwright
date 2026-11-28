@@ -21,7 +21,11 @@ class UserOut(BaseModel):
 
 
 class Token(BaseModel):
-    """Response body for a successful POST /auth/token."""
+    """Bearer credentials issued after login or registration."""
 
     access_token: str
     token_type: str
+
+
+class RegisterResponse(UserOut, Token):
+    """The new account and its login credentials."""

@@ -351,6 +351,7 @@ Voice needs `DEEPGRAM_API_KEY` in the backend `.env`. Without it, the Interview 
 | Database | Supabase PostgreSQL | Run `alembic upgrade head` against the Supabase `DATABASE_URL` when a PR adds a migration (follow-ups and resumes each added one) |
 
 - **Frontend:** `wrangler.jsonc` runs `npm ci && npm run build` in `frontend/` and serves `frontend/dist` as a single-page app. Set `VITE_API_URL=https://mockwright-api.onrender.com` as a build variable in the Cloudflare dashboard. Pull requests get their own preview build. To deploy by hand: `npx wrangler deploy`.
+- **API keep-warm cron:** The Cloudflare Worker sends a GET to `API_HEALTH_URL` every 10 minutes with a 10-second timeout. Set that variable in `wrangler.jsonc` to the Render API's health endpoint (`https://mockwright-api.onrender.com/health` in production).
 - **Backend:** set the variables from `.env.example` in Render's environment settings. `DATABASE_URL` is the Supabase connection string (a plain `postgresql://` URL works; the app switches it to the psycopg driver). Start command: `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT`. Render supports WebSockets, so the voice socket works over `wss://`.
 - **Recordings:** answer videos are saved to `RECORDINGS_DIR` on the Render server. Point it at a Render persistent disk, or videos are lost whenever the service restarts or redeploys.
 - **CORS:** `CORS_ORIGINS` on Render must include the frontend URL (`https://mockwright.jalenajj19.workers.dev`).
