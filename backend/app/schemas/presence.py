@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..services.delivery import DeliverySummary
+
 
 class PresenceDeliveryIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -30,3 +32,8 @@ class PresenceVisionIn(BaseModel):
     head_movement_events: int = Field(ge=0, le=500)
     baseline_ok: bool
     moments: list[PresenceMomentIn] = Field(max_length=5)
+
+
+class PresenceOut(BaseModel):
+    delivery: DeliverySummary | None
+    vision: PresenceVisionIn | None

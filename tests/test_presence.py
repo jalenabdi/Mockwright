@@ -143,3 +143,53 @@ def test_vision_upsert_keeps_delivery(client, auth_headers, start_interview, ses
         report = db.scalars(select(PresenceReport)).one()
         assert report.vision == updated
         assert report.delivery["turns"][0]["fillers"] == {"um": 1}
+
+
+def test_interview_detail_aggregates_only_voice_turns(
+    client, auth_headers, start_interview, question_generator,
+):
+    interview = start_interview()
+    url = f"/interviews/{interview['id']}"
+    assert client.get(url, headers=auth_headers).json()["questions"][0]["presence"] is None
+
+    question_generator.follow_ups = ["What changed?", "How did you know?"]
+    main = _answer(client, auth_headers, interview)
+    assert main.status_code == 201
+    first = _answer(
+        client, auth_headers, interview, follow_up_id=main.json()["follow_up"]["id"],
+        answer_text="We saved time.",
+        delivery={"raw_transcript": "Um, uh, we saved time.", "speaking_seconds": 0, "answer_seconds": 3},
+    )
+    assert first.status_code == 201
+    second = _answer(
+        client, auth_headers, interview, follow_up_id=first.json()["follow_up"]["id"],
+        answer_text="Builds were faster.", delivery=None,
+    )
+    assert second.status_code == 201
+    assert client.put(_vision_url(interview), json=VISION, headers=auth_headers).status_code == 200
+    next_question_id = second.json()["next_question"]["id"]
+    assert client.put(_vision_url(interview, next_question_id), json=VISION, headers=auth_headers).status_code == 200
+
+    questions = client.get(url, headers=auth_headers).json()["questions"]
+    assert questions[0]["presence"] == {
+        "delivery": {
+            "words": 5, "seconds": 5, "wpm": 60, "seconds_source": "timer",
+            "filler_total": 3, "filler_per_minute": 36, "fillers": {"um": 2, "uh": 1},
+            "top_filler": "um",
+        },
+        "vision": VISION,
+    }
+    assert questions[1]["presence"] == {"delivery": None, "vision": VISION}
+
+
+def test_history_delete_cascades_to_presence_reports(client, auth_headers, start_interview, session_factory):
+    deleted = start_interview()
+    kept = start_interview()
+    for interview in (deleted, kept):
+        assert client.put(_vision_url(interview), json=VISION, headers=auth_headers).status_code == 200
+
+    assert client.delete(f"/interviews/{deleted['id']}", headers=auth_headers).status_code == 204
+    with session_factory() as db:
+        assert db.scalars(select(PresenceReport.interview_question_id)).all() == [
+            kept["current_question"]["id"],
+        ]

@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..dependencies import CurrentUser, DbSession, OwnedInterview
-from ..models import Answer, Feedback, FollowUp, Interview, InterviewQuestion, Resume
+from ..models import Answer, Feedback, FollowUp, Interview, InterviewQuestion, PresenceReport, Resume
 from ..schemas.feedback import FeedbackReport
 from ..schemas.interview import (
     CurrentQuestionResponse,
@@ -17,10 +17,10 @@ from ..schemas.interview import (
     QuestionWithAnswer,
     StartInterviewRequest,
 )
-from ..schemas.presence import PresenceVisionIn
+from ..schemas.presence import PresenceOut, PresenceVisionIn
 from ..schemas.typed_answer import SubmitAnswerResponse, TypedAnswerInput, TypedAnswerReturn
 from ..services import interview_service
-from ..services.delivery import measure_turn
+from ..services.delivery import aggregate_delivery, measure_turn
 from ..services.exceptions import (
     AnswerAlreadyExistsError,
     BlankAnswerError,
@@ -68,6 +68,15 @@ def _follow_up_out(follow_up: FollowUp) -> FollowUpOut:
     )
 
 
+def _presence_out(report: PresenceReport | None) -> PresenceOut | None:
+    if report is None:
+        return None
+    return PresenceOut(
+        delivery=aggregate_delivery(report.delivery["turns"]) if report.delivery else None,
+        vision=PresenceVisionIn.model_validate(report.vision) if report.vision is not None else None,
+    )
+
+
 def _load_detail(db: Session, interview_id: int) -> InterviewDetail:
     interview = db.scalar(
         select(Interview)
@@ -76,6 +85,7 @@ def _load_detail(db: Session, interview_id: int) -> InterviewDetail:
             selectinload(Interview.questions).selectinload(InterviewQuestion.answer),
             selectinload(Interview.questions).selectinload(InterviewQuestion.recording),
             selectinload(Interview.questions).selectinload(InterviewQuestion.follow_ups),
+            selectinload(Interview.questions).selectinload(InterviewQuestion.presence),
             selectinload(Interview.feedback),
         )
         .execution_options(populate_existing=True)
@@ -89,6 +99,7 @@ def _load_detail(db: Session, interview_id: int) -> InterviewDetail:
             answer_text=q.answer.answer_text if q.answer else None,
             has_recording=q.recording is not None,
             follow_ups=[_follow_up_out(f) for f in q.follow_ups],
+            presence=_presence_out(q.presence),
         )
         for q in interview.questions
     ]

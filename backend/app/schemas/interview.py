@@ -4,6 +4,7 @@ from enum import Enum
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .feedback import FeedbackReport
+from .presence import PresenceOut
 
 
 class ExperienceLevel(str, Enum):
@@ -60,6 +61,7 @@ class QuestionWithAnswer(QuestionOut):
     answer_text: str | None = None
     has_recording: bool = False
     follow_ups: list[FollowUpOut] = Field(default_factory=list)
+    presence: PresenceOut | None = None
 
 
 class InterviewSummary(BaseModel):
