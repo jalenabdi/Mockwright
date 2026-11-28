@@ -12,6 +12,8 @@ const FINISH_TIMEOUT_MS = 6000;
 interface ServerEvent {
   type: string;
   text?: string;
+  raw?: string;
+  duration?: number;
   is_final?: boolean;
   code?: string;
   message?: string;
@@ -36,16 +38,21 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
 
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [transcript, setTranscript] = useState("");
+  const [rawTranscript, setRawTranscript] = useState("");
+  const [speakingSeconds, setSpeakingSeconds] = useState(0);
   const [interim, setInterimState] = useState("");
   const interimRef = useRef("");
-  const setInterim = useCallback((value: string) => {
+  const rawInterimRef = useRef("");
+  const setInterim = useCallback((value: string, raw = "") => {
     interimRef.current = value;
+    rawInterimRef.current = raw;
     setInterimState(value);
   }, []);
   const [levels, setLevels] = useState<number[]>(() => Array(METER_BARS).fill(0));
   const [error, setError] = useState<{ code: VoiceErrorCode; message: string } | null>(null);
 
   const statusRef = useRef<VoiceStatus>("idle");
+  const sessionRef = useRef(0);
   const socketRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -66,6 +73,7 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
   }, []);
 
   const teardown = useCallback(() => {
+    sessionRef.current += 1;
     stopAudio();
     if (finishTimerRef.current !== null) {
       window.clearTimeout(finishTimerRef.current);
@@ -114,6 +122,7 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
 
   const start = useCallback(async () => {
     if (statusRef.current !== "idle") return;
+    const session = ++sessionRef.current;
     setError(null);
     setInterim("");
     updateStatus("connecting");
@@ -124,12 +133,17 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
     } catch (caught) {
+      if (sessionRef.current !== session) return;
       const name = caught instanceof DOMException ? caught.name : "";
       if (name === "NotFoundError" || name === "OverconstrainedError") {
         fail("no_mic", "No microphone was found. Plug one in, or switch to Text.");
       } else {
         fail("mic_blocked", "Microphone access is blocked. Allow it in your browser’s site settings, or switch to Text.");
       }
+      return;
+    }
+    if (sessionRef.current !== session) {
+      stream.getTracks().forEach((track) => track.stop());
       return;
     }
     streamRef.current = stream;
@@ -141,7 +155,7 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
     socket.onopen = () => socket.send(JSON.stringify({ token: getToken() }));
 
     socket.onmessage = (message) => {
-      if (typeof message.data !== "string") return;
+      if (socketRef.current !== socket || typeof message.data !== "string") return;
       let event: ServerEvent;
       try {
         event = JSON.parse(message.data) as ServerEvent;
@@ -151,9 +165,11 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
       switch (event.type) {
         case "ready":
           updateStatus("listening");
-          startAudio(socket, stream).catch(() =>
-            fail("voice_failed", "Couldn’t start recording in this browser. Try Chrome or Edge, or switch to Text."),
-          );
+          startAudio(socket, stream).catch(() => {
+            if (socketRef.current === socket) {
+              fail("voice_failed", "Couldn’t start recording in this browser. Try Chrome or Edge, or switch to Text.");
+            }
+          });
           break;
         case "speech_started":
           onSpeechStartRef.current?.(); // barge-in: the interviewer stops talking
@@ -161,10 +177,15 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
         case "transcript":
           onSpeechStartRef.current?.();
           if (event.is_final) {
+            const duration = event.duration ?? 0;
             setTranscript((current) => joinTranscript(current, event.text ?? ""));
+            setRawTranscript((current) => joinTranscript(current, event.raw ?? ""));
+            if (Number.isFinite(duration) && duration > 0) {
+              setSpeakingSeconds((current) => current + duration);
+            }
             setInterim("");
           } else {
-            setInterim(event.text ?? "");
+            setInterim(event.text ?? "", event.raw ?? "");
           }
           break;
         case "closed":
@@ -204,7 +225,9 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
     // Fold any interim words in if Deepgram never finalizes them.
     finishTimerRef.current = window.setTimeout(() => {
       const pending = interimRef.current;
+      const rawPending = rawInterimRef.current;
       if (pending) setTranscript((current) => joinTranscript(current, pending));
+      if (rawPending) setRawTranscript((current) => joinTranscript(current, rawPending));
       teardown();
     }, FINISH_TIMEOUT_MS);
   }, [stopAudio, teardown, updateStatus]);
@@ -212,10 +235,12 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
   const reset = useCallback(() => {
     teardown();
     setTranscript("");
+    setRawTranscript("");
+    setSpeakingSeconds(0);
     setError(null);
   }, [teardown]);
 
   useEffect(() => teardown, [teardown]);
 
-  return { status, transcript, setTranscript, interim, levels, error, start, stop, reset };
+  return { status, transcript, setTranscript, rawTranscript, speakingSeconds, interim, levels, error, start, stop, reset };
 }
