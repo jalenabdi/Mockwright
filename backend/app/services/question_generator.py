@@ -18,6 +18,8 @@ import random
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+from math import ceil
+from time import monotonic
 from typing import Any, Protocol
 
 from google.genai import types
@@ -226,6 +228,17 @@ HEDGE_AFTER_SECONDS = 3.0
 _hedge_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="gemini-question")
 
 
+class _QuestionDeadlineExceeded(RuntimeError):
+    """The live interview has used its entire Gemini time budget."""
+
+
+def _remaining_time(deadline: float) -> float:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise _QuestionDeadlineExceeded()
+    return remaining
+
+
 class GeminiQuestionGenerator:
     def __init__(self, client: Any | None = None, model: str | None = None,
                  client_factory: Callable[[], Any] | None = None,
@@ -244,35 +257,46 @@ class GeminiQuestionGenerator:
 
     def _generate(self, contents: str, system_instruction: str, schema: type[BaseModel]) -> Any:
         """Call Gemini, sending a second copy of the request if the first stalls."""
-        client = self._get_client()
+        deadline = monotonic() + REQUEST_TIMEOUT_MS / 1000
 
         def request(model: str) -> Any:
-            return self._hedged_call(lambda: self._call(client, model, contents, system_instruction, schema))
+            return self._hedged_call(
+                lambda: self._call(model, contents, system_instruction, schema, deadline), deadline
+            )
 
         return generate_with_fallback(self._model, request)
 
-    def _hedged_call(self, call: Callable[[], Any]) -> Any:
+    def _hedged_call(self, call: Callable[[], Any], deadline: float) -> Any:
+        _remaining_time(deadline)
         first = _hedge_pool.submit(call)
-        done, _ = wait([first], timeout=self._hedge_after)
-        if done:
-            return first.result()
-        logger.info("Gemini is slow to answer; sending the request again.")
-        pending: set[Future[Any]] = {first, _hedge_pool.submit(call)}
-        error: BaseException | None = None
-        while pending:
-            done, pending = wait(pending, return_when=FIRST_COMPLETED)
-            for future in done:
-                error = future.exception()
-                if error is None:
-                    return future.result()
-                if not is_retryable(error):
-                    for remaining in pending:
-                        remaining.cancel()
-                    raise error
-        assert error is not None
-        raise error
+        pending: set[Future[Any]] = {first}
+        try:
+            done, _ = wait(pending, timeout=min(self._hedge_after, _remaining_time(deadline)))
+            _remaining_time(deadline)
+            if done:
+                return first.result()
+            logger.info("Gemini is slow to answer; sending the request again.")
+            pending.add(_hedge_pool.submit(call))
+            error: BaseException | None = None
+            while pending:
+                done, pending = wait(pending, timeout=_remaining_time(deadline), return_when=FIRST_COMPLETED)
+                _remaining_time(deadline)
+                for future in done:
+                    error = future.exception()
+                    if error is None:
+                        return future.result()
+                    if not is_retryable(error):
+                        raise error
+            assert error is not None
+            raise error
+        finally:
+            for future in pending:
+                future.cancel()
 
-    def _call(self, client: Any, model: str, contents: str, system_instruction: str, schema: type[BaseModel]) -> Any:
+    def _call(self, model: str, contents: str, system_instruction: str, schema: type[BaseModel], deadline: float) -> Any:
+        _remaining_time(deadline)
+        client = self._get_client()
+        timeout_ms = max(1, int(_remaining_time(deadline) * 1000))
         response = client.models.generate_content(
             model=model,
             contents=contents,
@@ -281,7 +305,10 @@ class GeminiQuestionGenerator:
                 response_mime_type="application/json",
                 response_schema=schema,
                 temperature=0.9,
-                http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
+                # Keep the provider deadline valid even when the local budget is below its minimum.
+                http_options=types.HttpOptions(
+                    timeout=timeout_ms, headers={"X-Server-Timeout": str(ceil(REQUEST_TIMEOUT_MS / 1000))}
+                ),
             ),
         )
         parsed = response.parsed

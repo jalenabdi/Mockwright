@@ -308,7 +308,7 @@ Never commit the `.env` file or any API keys to GitHub.
 
 Without `GEMINI_API_KEY` the app still runs: questions come from the built-in question bank, and the feedback endpoint returns `503` until a key is added.
 
-`GEMINI_FALLBACK_MODELS` is a comma-separated list tried in order after `GEMINI_MODEL` on rate limits (429), server errors (5xx), or timeouts. Leave it empty to disable model fallback. Questions and follow-ups use a 15-second timeout per call. Feedback uses a 45-second timeout per call and up to three attempts per model with exponential backoff.
+`GEMINI_FALLBACK_MODELS` is a comma-separated list tried in order after `GEMINI_MODEL` on rate limits (429), server errors (5xx), or timeouts. Leave it empty to disable model fallback. Each question or follow-up decision has 15 seconds total across all Gemini models and attempts. Feedback uses a 45-second timeout per call and up to three attempts per model with exponential backoff.
 
 ### 5. Create the Database
 
