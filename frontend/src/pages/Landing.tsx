@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { ScoreCard } from "../components/ScoreCard";
 import { Icon, LinkButton, Logo } from "../components/ui";
 import { AnimatedWaveform } from "../components/Waveform";
-import type { FeedbackReport } from "../lib/api";
+import { wakeServer, type FeedbackReport } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { usePageTitle } from "../lib/format";
 
@@ -120,6 +120,8 @@ export default function Landing() {
   usePageTitle("");
   const { token } = useAuth();
   const startHref = token ? "/interviews/new" : "/signup";
+
+  useEffect(wakeServer, []);
 
   return (
     <div className="overflow-x-clip">

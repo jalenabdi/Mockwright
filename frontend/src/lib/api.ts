@@ -2,6 +2,14 @@
 
 export const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 
+let wakeStarted = false;
+
+export function wakeServer(): void {
+  if (wakeStarted) return;
+  wakeStarted = true;
+  void fetch(`${API_URL}/health`, { cache: "no-store" }).catch(() => undefined);
+}
+
 /** ws:// or wss:// version of the API URL, for the voice socket. */
 export const WS_URL = API_URL.replace(/^http/, "ws");
 

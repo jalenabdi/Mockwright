@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 
 import { Button, ErrorNote, Logo } from "../components/ui";
-import { ApiError } from "../lib/api";
+import { ApiError, wakeServer } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { usePageTitle } from "../lib/format";
 
@@ -45,6 +45,8 @@ function AuthPage({ mode }: { mode: Mode }) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(wakeServer, []);
 
   if (token && !submitting) return <Navigate to={next} replace />;
 
