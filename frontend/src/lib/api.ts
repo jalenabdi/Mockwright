@@ -72,18 +72,20 @@ export interface DeliverySummary {
   top_filler: string | null;
 }
 
+export interface PresenceVisionIn {
+  version: 1;
+  sampled_seconds: number;
+  face_visible_ratio: number;
+  eye_contact_ratio: number | null;
+  slouch_ratio: number | null;
+  head_movement_events: number;
+  baseline_ok: boolean;
+  moments: { t: number; kind: "look_away" | "slouch"; duration: number }[];
+}
+
 interface Presence {
   delivery: DeliverySummary | null;
-  vision: {
-    version: 1;
-    sampled_seconds: number;
-    face_visible_ratio: number;
-    eye_contact_ratio: number | null;
-    slouch_ratio: number | null;
-    head_movement_events: number;
-    baseline_ok: boolean;
-    moments: { t: number; kind: "look_away" | "slouch"; duration: number }[];
-  } | null;
+  vision: PresenceVisionIn | null;
 }
 
 export interface FeedbackReport {
