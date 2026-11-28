@@ -167,13 +167,42 @@ def test_deepgram_messages_become_simple_events():
     results = {
         "type": "Results",
         "is_final": True,
-        "channel": {"alternatives": [{"transcript": " I owned the rollout. "}]},
+        "start": 1,
+        "duration": 2.5,
+        "channel": {"alternatives": [{"transcript": " Um, I owned, uh, the rollout. "}]},
     }
-    assert to_event(results) == {"type": "transcript", "text": "I owned the rollout.", "is_final": True}
+    final = to_event(results)
+    assert final == {
+        "type": "transcript", "text": "I owned the rollout.",
+        "raw": "Um, I owned, uh, the rollout.", "is_final": True, "start": 1.0, "duration": 2.5,
+    }
+    assert type(final["start"]) is float
+    assert to_event({**results, "is_final": False}) == {
+        "type": "transcript", "text": "I owned the rollout.",
+        "raw": "Um, I owned, uh, the rollout.", "is_final": False,
+    }
     assert to_event({**results, "channel": {"alternatives": [{"transcript": ""}]}}) is None
     assert to_event({"type": "SpeechStarted"}) == {"type": "speech_started"}
     assert to_event({"type": "UtteranceEnd"}) == {"type": "utterance_end"}
     assert to_event({"type": "Metadata"}) is None
+
+
+def test_voice_answer_saves_identical_bytes_with_or_without_fillers(
+    client, auth_headers, start_interview, answer_current
+):
+    from backend.app.services.deepgram import to_event
+
+    saved = []
+    for transcript in ("I owned the rollout.", "Um, I owned, uh, the rollout."):
+        event = to_event({
+            "type": "Results", "is_final": True, "start": 0, "duration": 2,
+            "channel": {"alternatives": [{"transcript": transcript}]},
+        })
+        interview, _ = answer_current(start_interview(), event["text"])
+        detail = client.get(f"/interviews/{interview['id']}", headers=auth_headers).json()
+        saved.append(detail["questions"][0]["answer_text"].encode("utf-8"))
+
+    assert saved == [b"I owned the rollout.", b"I owned the rollout."]
 
 
 class SilentAfterStopStream(FakeTranscriptionStream):
