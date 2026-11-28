@@ -1,8 +1,7 @@
-// Cloudflare Workers Builds: builds the frontend and serves it as static assets.
-// The FastAPI backend runs on localhost and is exposed with a Cloudflare Tunnel;
-// set VITE_API_URL (the tunnel's https URL) as a build variable in the dashboard.
+// Workers Builds serves the frontend and schedules health checks for the Render API.
 {
   "name": "mockwright",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
   "previews": {},
   "build": {
@@ -11,6 +10,13 @@
   },
   "assets": {
     "directory": "./frontend/dist",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application"
+  },
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  },
+  "vars": {
+    "API_HEALTH_URL": "https://mockwright-api.onrender.com/health"
   }
 }
