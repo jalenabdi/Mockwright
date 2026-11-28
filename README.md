@@ -102,10 +102,10 @@ These features may be added only after the required MVP is complete:
 - **ORM and Migrations:** SQLAlchemy 2 and Alembic
 - **Data Validation:** Pydantic
 - **Authentication:** JWT (PyJWT) and Argon2 password hashing (pwdlib)
-- **AI Questions and Feedback:** Gemini API (`google-genai`) with structured output. A request that stalls for 3 seconds is sent again and the first reply is used
+- **AI Questions and Feedback:** Gemini API (`google-genai`) with structured output. Stalled question and follow-up requests are hedged after 3 seconds. Retryable errors can also trigger model fallback.
 - **Resume Parsing:** `pypdf` for PDFs; Word (`.docx`) and text files are read with the standard library
 - **Live Voice:** Deepgram streaming speech-to-text (`nova-3`) and text-to-speech (`aura-2`), relayed over a FastAPI WebSocket
-- **Answer Recordings:** video files saved on the server's disk (`RECORDINGS_DIR`), with metadata in the database
+- **Answer Recordings:** video files saved on local disk or in a private S3-compatible bucket, with metadata in the database
 - **Hosting:** Render web service (`https://mockwright-api.onrender.com`)
 
 ### Database
@@ -296,16 +296,25 @@ SECRET_KEY=                  # python -c "import secrets; print(secrets.token_ur
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 GEMINI_API_KEY=              # writes the adaptive questions and scores feedback
 GEMINI_MODEL=gemini-3.1-flash-lite
+GEMINI_FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-2.5-flash
 DEEPGRAM_API_KEY=            # live transcription and spoken questions
 DEEPGRAM_STT_MODEL=nova-3
 DEEPGRAM_TTS_MODEL=aura-2-thalia-en
-RECORDINGS_DIR=              # where answer videos are saved; blank = recordings/ in the repo root
+RECORDINGS_BACKEND=local
+RECORDINGS_DIR=              # local mode only, blank uses recordings/ in the repo root
+S3_ENDPOINT_URL=             # S3 API endpoint, required in s3 mode
+S3_REGION=auto               # use the provider's region
+S3_BUCKET=                   # private bucket, required in s3 mode
+S3_ACCESS_KEY_ID=             # server-side S3 credentials, required in s3 mode
+S3_SECRET_ACCESS_KEY=
 CORS_ORIGINS=http://localhost:5173
 ```
 
 Never commit the `.env` file or any API keys to GitHub.
 
 Without `GEMINI_API_KEY` the app still runs: questions come from the built-in question bank, and the feedback endpoint returns `503` until a key is added.
+
+`GEMINI_FALLBACK_MODELS` is a comma-separated list tried in order after `GEMINI_MODEL` on rate limits (429), server errors (5xx), or timeouts. Leave it empty to disable model fallback. Each question or follow-up decision has 15 seconds total across all Gemini models and attempts. Feedback uses a 45-second timeout per call and up to three attempts per model with exponential backoff.
 
 ### 5. Create the Database
 
@@ -351,10 +360,34 @@ Voice needs `DEEPGRAM_API_KEY` in the backend `.env`. Without it, the Interview 
 | Database | Supabase PostgreSQL | Run `alembic upgrade head` against the Supabase `DATABASE_URL` when a PR adds a migration (follow-ups and resumes each added one) |
 
 - **Frontend:** `wrangler.jsonc` runs `npm ci && npm run build` in `frontend/` and serves `frontend/dist` as a single-page app. Set `VITE_API_URL=https://mockwright-api.onrender.com` as a build variable in the Cloudflare dashboard. Pull requests get their own preview build. To deploy by hand: `npx wrangler deploy`.
+- **API keep-warm cron:** The Cloudflare Worker sends a GET to `API_HEALTH_URL` every 10 minutes with a 10-second timeout. Set that variable in `wrangler.jsonc` to the Render API's health endpoint (`https://mockwright-api.onrender.com/health` in production).
 - **Backend:** set the variables from `.env.example` in Render's environment settings. `DATABASE_URL` is the Supabase connection string (a plain `postgresql://` URL works; the app switches it to the psycopg driver). Start command: `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT`. Render supports WebSockets, so the voice socket works over `wss://`.
-- **Recordings:** answer videos are saved to `RECORDINGS_DIR` on the Render server. Point it at a Render persistent disk, or videos are lost whenever the service restarts or redeploys.
+- **Recordings:** set `RECORDINGS_BACKEND=s3` so videos survive Render restarts and redeploys. See the bucket setup below.
 - **CORS:** `CORS_ORIGINS` on Render must include the frontend URL (`https://mockwright.jalenajj19.workers.dev`).
 - **Stuck deploy?** If the live site doesn't show a merged change, check the "Workers Builds: mockwright" check on the latest `main` commit. If it's stuck in "queued", retry the build in the Cloudflare dashboard or push a new commit to `main`.
+
+#### Configure durable recordings
+
+Create a private bucket and configure the backend with its S3 endpoint, region, bucket name, and access keys. The credentials need to upload, read, list, and delete objects in the bucket. Store the access keys in Render's backend environment.
+
+- For R2, set `S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com` and `S3_REGION=auto`. Add the CORS rule below under the bucket's settings. [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) · [R2 CORS](https://developers.cloudflare.com/r2/buckets/cors/)
+- For Supabase, use the S3 endpoint and region shown in Storage settings. The hosted endpoint has the form `https://<project-ref>.storage.supabase.co/storage/v1/s3`. Verify the browser requests below through the storage endpoint or gateway because Supabase's S3 API does not implement `PutBucketCors`. [Supabase S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication) · [Supabase S3 compatibility](https://supabase.com/docs/guides/storage/s3/compatibility)
+
+Allow browser uploads and playback from the frontend origin. Add any development or preview origins that need bucket access to `AllowedOrigins`. This is separate from the API's `CORS_ORIGINS`.
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://mockwright.jalenajj19.workers.dev"],
+    "AllowedMethods": ["PUT", "GET"],
+    "AllowedHeaders": ["content-type"]
+  }
+]
+```
+
+The app accepts WebM and MP4 up to 60 MiB. For the full range, the provider and bucket must allow at least 60 MiB per object. Supabase Free caps files at 50 MB. [Supabase upload limits](https://supabase.com/docs/guides/storage/uploads/file-limits)
+
+The browser uploads directly to the bucket using a 15-minute URL and plays videos from a one-hour URL. Existing rows for lost local files display “This video is no longer available.”
 
 ### 9. Run the Tests
 

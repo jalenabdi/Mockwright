@@ -381,6 +381,7 @@ export default function Interview() {
             setQuestion(current.question);
             setPhase("waiting");
           } catch {
+            await Promise.allSettled(uploadsRef.current);
             navigate(`/interviews/${interview.id}/feedback`, { replace: true });
           }
         } else {

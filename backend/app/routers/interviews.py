@@ -31,7 +31,7 @@ from ..services.exceptions import (
     QuestionOutOfOrderError,
 )
 from ..services.presence import report_for_update
-from ..services.recording_store import RecordingStore, get_recording_store
+from ..services.recording_store import RecordingStorage, get_recording_store
 from ..services.question_generator import (
     TOTAL_QUESTIONS,
     InterviewContext,
@@ -42,7 +42,7 @@ from ..services.question_generator import (
 router = APIRouter(prefix="/interviews", tags=["Interviews"])
 
 Generator = Annotated[QuestionGenerator, Depends(get_question_generator)]
-Store = Annotated[RecordingStore, Depends(get_recording_store)]
+Store = Annotated[RecordingStorage, Depends(get_recording_store)]
 
 # Each service error maps to one HTTP status and one user-facing message.
 _ERRORS: dict[type[InterviewServiceError], tuple[int, str]] = {

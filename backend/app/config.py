@@ -45,11 +45,18 @@ class Settings:
     access_token_expire_minutes: int
     gemini_api_key: str
     gemini_model: str
+    gemini_fallback_models: tuple[str, ...]
     deepgram_api_key: str
     deepgram_stt_model: str
     deepgram_tts_model: str
     recordings_dir: Path
     cors_origins: list[str] = field(default_factory=list)
+    recordings_backend: str = "local"
+    s3_endpoint_url: str = ""
+    s3_region: str = "auto"
+    s3_bucket: str = ""
+    s3_access_key_id: str = field(default="", repr=False)
+    s3_secret_access_key: str = field(default="", repr=False)
 
 
 @lru_cache
@@ -61,6 +68,7 @@ def get_settings() -> Settings:
             'python -c "import secrets; print(secrets.token_urlsafe(48))"'
         )
     origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173")
+    fallback_models = os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash")
     return Settings(
         database_url=normalize_database_url(
             os.environ.get("DATABASE_URL", "").strip() or DEFAULT_DATABASE_URL
@@ -69,11 +77,18 @@ def get_settings() -> Settings:
         access_token_expire_minutes=_int("ACCESS_TOKEN_EXPIRE_MINUTES", 1440),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite").strip(),
+        gemini_fallback_models=tuple(model for part in fallback_models.split(",") if (model := part.strip())),
         deepgram_api_key=os.environ.get("DEEPGRAM_API_KEY", "").strip(),
         deepgram_stt_model=os.environ.get("DEEPGRAM_STT_MODEL", "nova-3").strip(),
         deepgram_tts_model=os.environ.get("DEEPGRAM_TTS_MODEL", "aura-2-thalia-en").strip(),
         recordings_dir=_recordings_dir(),
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
+        recordings_backend=os.environ.get("RECORDINGS_BACKEND", "").strip() or "local",
+        s3_endpoint_url=os.environ.get("S3_ENDPOINT_URL", "").strip(),
+        s3_region=os.environ.get("S3_REGION", "").strip() or "auto",
+        s3_bucket=os.environ.get("S3_BUCKET", "").strip(),
+        s3_access_key_id=os.environ.get("S3_ACCESS_KEY_ID", "").strip(),
+        s3_secret_access_key=os.environ.get("S3_SECRET_ACCESS_KEY", "").strip(),
     )
 
 

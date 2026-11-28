@@ -9,8 +9,15 @@ def login(client, email="ada@example.com", password="correct-horse"):
 def test_register_creates_account_with_normalized_email(client):
     response = register(client, email="  Ada@Example.COM ")
     assert response.status_code == 201
-    assert response.json()["email"] == "ada@example.com"
+    account = response.json()
+    assert account["email"] == "ada@example.com"
     assert "password" not in response.text
+
+    token = account["access_token"]
+    assert account["token_type"] == "bearer"
+    me = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.json() == {"id": account["id"], "email": account["email"]}
 
 
 def test_register_rejects_duplicate_email(client):

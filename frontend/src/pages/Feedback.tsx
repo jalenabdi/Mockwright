@@ -22,23 +22,34 @@ function ListCard({ title, items }: { title: string; items: string[] }) {
   );
 }
 
+const VIDEO_LOAD_ERROR = "Couldn’t load the video for this answer.";
+
 /** Loads an answer's video only when its row is opened. */
 function AnswerVideo({ interviewId, questionId }: { interviewId: number; questionId: number }) {
   const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let objectUrl: string | null = null;
     let cancelled = false;
     api
-      .recording(interviewId, questionId)
-      .then((video) => {
+      .recordingUrl(interviewId, questionId)
+      .then(async ({ url: signedUrl }) => {
+        if (cancelled) return;
+        if (signedUrl) {
+          setUrl(signedUrl);
+          return;
+        }
+        const video = await api.recording(interviewId, questionId);
         if (cancelled) return;
         objectUrl = URL.createObjectURL(video);
         setUrl(objectUrl);
       })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
+      .catch((caught) => {
+        if (cancelled) return;
+        setError(caught instanceof ApiError && caught.status === 404
+          ? "This video is no longer available."
+          : VIDEO_LOAD_ERROR);
       });
     return () => {
       cancelled = true;
@@ -46,11 +57,19 @@ function AnswerVideo({ interviewId, questionId }: { interviewId: number; questio
     };
   }, [interviewId, questionId]);
 
-  if (failed) return <p className="mb-5 text-[14px] text-muted">Couldn’t load the video for this answer.</p>;
+  if (error) return <p className="mb-5 text-[14px] text-muted">{error}</p>;
   return (
     <div className="mb-5 aspect-[4/3] w-full max-w-[480px] overflow-hidden rounded-2xl border border-line bg-panel">
       {url ? (
-        <video src={url} controls playsInline preload="metadata" className="size-full object-cover" aria-label="Your recorded answer" />
+        <video
+          src={url}
+          controls
+          playsInline
+          preload="metadata"
+          onError={() => setError(VIDEO_LOAD_ERROR)}
+          className="size-full object-cover"
+          aria-label="Your recorded answer"
+        />
       ) : (
         <div className="flex size-full items-center justify-center">
           <Spinner className="size-5" />
@@ -146,7 +165,7 @@ function AnswerRow({
   );
 }
 
-type GenerationState = { kind: "idle" } | { kind: "generating" } | { kind: "error"; message: string; retryable: boolean };
+type GenerationState = { kind: "idle" } | { kind: "generating" } | { kind: "error"; message: string };
 
 export default function Feedback() {
   usePageTitle("Your Feedback");
@@ -166,16 +185,9 @@ export default function Feedback() {
       setReport(await api.createFeedback(interviewId));
       setGeneration({ kind: "idle" });
     } catch (caught) {
-      const status = caught instanceof ApiError ? caught.status : 0;
       setGeneration({
         kind: "error",
-        retryable: status !== 503,
-        message:
-          status === 503
-            ? "Feedback isn’t available yet because the AI service isn’t set up on this server. Your answers are saved, so come back once it is."
-            : caught instanceof Error
-              ? caught.message
-              : "Could not generate feedback right now.",
+        message: caught instanceof Error ? caught.message : "Could not generate feedback right now.",
       });
     } finally {
       inFlightRef.current = false;
@@ -265,7 +277,7 @@ export default function Feedback() {
         ) : generation.kind === "error" ? (
           <section className="card mt-10 flex flex-col items-start gap-5 p-8" role="alert">
             <p className="text-[17px] leading-relaxed text-fg/90">{generation.message}</p>
-            {generation.retryable && <Button onClick={generate}>Try Again</Button>}
+            <Button onClick={generate}>Try again</Button>
           </section>
         ) : (
           <section className="card mt-10 flex flex-col items-center gap-4 px-8 py-16 text-center" role="status">

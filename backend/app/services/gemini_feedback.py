@@ -8,7 +8,6 @@ would mislead the candidate, so failures surface as controlled errors.
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
@@ -17,11 +16,15 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..config import get_settings
 from ..schemas.feedback import FeedbackReport, QuestionGrade
-from .gemini import GeminiUnavailableError
+from .gemini import (
+    FEEDBACK_ATTEMPTS,
+    FEEDBACK_TIMEOUT_MS,
+    GeminiRequestError,
+    GeminiUnavailableError,
+    generate_with_fallback,
+    get_gemini_client,
+)
 from .question_generator import InterviewContext, Turn
-
-logger = logging.getLogger(__name__)
-
 
 class FeedbackGenerationError(RuntimeError):
     """Gemini failed or returned data that doesn't fit the rubric."""
@@ -130,7 +133,6 @@ class GeminiFeedbackGenerator:
     def _get_client(self) -> Any:
         if self._client is None:
             if self._client_factory is None:
-                from .gemini import get_gemini_client
                 self._client_factory = get_gemini_client
             try:
                 self._client = self._client_factory()
@@ -142,19 +144,22 @@ class GeminiFeedbackGenerator:
         if not turns:
             raise FeedbackGenerationError("No answers to score.")
         client = self._get_client()
+        prompt = build_prompt(context, turns)
+        config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_INSTRUCTION,
+            response_mime_type="application/json",
+            response_schema=_GeminiFeedback,
+            temperature=0.3,
+            http_options=types.HttpOptions(timeout=FEEDBACK_TIMEOUT_MS),
+        )
         try:
-            response = client.models.generate_content(
-                model=self._model,
-                contents=build_prompt(context, turns),
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_INSTRUCTION,
-                    response_mime_type="application/json",
-                    response_schema=_GeminiFeedback,
-                    temperature=0.3,
-                ),
+            response = generate_with_fallback(
+                self._model,
+                lambda model: client.models.generate_content(model=model, contents=prompt, config=config),
+                attempts=FEEDBACK_ATTEMPTS,
             )
-        except Exception as error:
-            raise FeedbackGenerationError(f"Gemini request failed: {type(error).__name__}") from error
+        except GeminiRequestError as error:
+            raise FeedbackGenerationError("Gemini request failed.") from error
 
         parsed = response.parsed
         try:
