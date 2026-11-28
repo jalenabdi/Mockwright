@@ -55,7 +55,7 @@ def _failure_details(model: str, error: Exception, api_key: str) -> str:
         model = model.replace(api_key, "[redacted]")
     if isinstance(error, errors.APIError):
         status = f"{error.code} {error.status or ''}".strip()
-        message = error.message or type(error).__name__
+        message = str(error.message) if error.message is not None else type(error).__name__
     elif isinstance(error, _TIMEOUT_ERRORS):
         status = "timeout"
         message = str(error) or type(error).__name__
