@@ -7,9 +7,15 @@ interface AuthState {
   user: User | null;
   token: string | null;
   loading: boolean;
+  wakingServer: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
   logout: () => void;
+}
+
+interface Session {
+  token: string;
+  user?: User | null; // undefined while /auth/me is pending
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -32,32 +38,35 @@ export function useWakingServer(pending: boolean): boolean {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setTokenState] = useState<string | null>(() => getToken());
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState<boolean>(() => getToken() !== null);
+  const [session, setSession] = useState<Session | null>(() => {
+    const token = getToken();
+    return token ? { token } : null;
+  });
+  const token = session?.token ?? null;
+  const user = session?.user ?? null;
+  const loading = session !== null && session.user === undefined;
+  const wakingServer = useWakingServer(loading);
 
   useEffect(() => {
-    if (!token) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
+    if (!session || session.user !== undefined) return;
     let cancelled = false;
-    setLoading(true);
     api
       .me()
-      .then((me) => !cancelled && setUser(me))
       // A 401 clears the token through UNAUTHORIZED_EVENT. Any other failure
       // (server briefly down) keeps the user signed in.
-      .catch(() => undefined)
-      .finally(() => !cancelled && setLoading(false));
+      .catch(() => null)
+      .then((me) => {
+        if (!cancelled) {
+          setSession((current) => current === session ? { ...session, user: me } : current);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [session]);
 
   useEffect(() => {
-    const onUnauthorized = () => setTokenState(null);
+    const onUnauthorized = () => setSession(null);
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
@@ -65,25 +74,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     const { access_token } = await api.login(email.trim(), password);
     setToken(access_token);
-    setTokenState(access_token);
+    setSession({ token: access_token });
   }, []);
 
-  const register = useCallback(
-    async (email: string, password: string) => {
-      await api.register(email.trim(), password);
-      await login(email, password);
-    },
-    [login],
-  );
+  const register = useCallback(async (email: string, password: string) => {
+    const { access_token, id, email: registeredEmail } = await api.register(email.trim(), password);
+    if (!access_token) throw new Error("Your account was created. Log in to continue.");
+    setToken(access_token);
+    setSession({ token: access_token, user: { id, email: registeredEmail } });
+  }, []);
 
   const logout = useCallback(() => {
     setToken(null);
-    setTokenState(null);
+    setSession(null);
   }, []);
 
   const value = useMemo(
-    () => ({ user, token, loading, login, register, logout }),
-    [user, token, loading, login, register, logout],
+    () => ({ user, token, loading, wakingServer, login, register, logout }),
+    [user, token, loading, wakingServer, login, register, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -95,8 +103,7 @@ export function useAuth(): AuthState {
 }
 
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { token, loading } = useAuth();
-  const wakingServer = useWakingServer(loading);
+  const { token, loading, wakingServer } = useAuth();
   const location = useLocation();
   if (!token) {
     const next = encodeURIComponent(location.pathname + location.search);

@@ -23,6 +23,11 @@ export interface User {
   email: string;
 }
 
+interface TokenResponse {
+  access_token: string;
+  token_type: string;
+}
+
 export interface Question {
   id: number;
   question_order: number;
@@ -213,10 +218,10 @@ async function requestJson<T>(path: string, options?: RequestOptions): Promise<T
 
 export const api = {
   register: (email: string, password: string) =>
-    requestJson<User>("/auth/register", { json: { email, password }, auth: false }),
+    requestJson<User & TokenResponse>("/auth/register", { json: { email, password }, auth: false }),
 
   login: (email: string, password: string) =>
-    requestJson<{ access_token: string; token_type: string }>("/auth/token", {
+    requestJson<TokenResponse>("/auth/token", {
       form: { username: email, password },
       auth: false,
     }),

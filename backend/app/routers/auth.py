@@ -17,7 +17,7 @@ from ..core.security import (
 )
 from ..dependencies import CurrentUser, DbSession
 from ..models import User
-from ..schemas.auth import RegisterRequest, Token, UserOut
+from ..schemas.auth import RegisterRequest, RegisterResponse, Token, UserOut
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,8 @@ INCORRECT_CREDENTIALS_DETAIL = "Incorrect email or password"
 DUPLICATE_EMAIL_DETAIL = "An account with this email already exists."
 
 
-@router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, db: DbSession) -> User:
+@router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
     """Create an account. Passwords are stored only as Argon2 hashes."""
     if db.scalar(select(User.id).where(User.email == payload.email)) is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_EMAIL_DETAIL)
@@ -42,7 +42,12 @@ def register(payload: RegisterRequest, db: DbSession) -> User:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_EMAIL_DETAIL)
     db.refresh(user)
-    return user
+    return RegisterResponse(
+        id=user.id,
+        email=user.email,
+        access_token=create_access_token(subject=str(user.id)),
+        token_type="bearer",
+    )
 
 
 @router.post("/token", response_model=Token)
