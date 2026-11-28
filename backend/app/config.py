@@ -50,6 +50,12 @@ class Settings:
     deepgram_tts_model: str
     recordings_dir: Path
     cors_origins: list[str] = field(default_factory=list)
+    recordings_backend: str = "local"
+    s3_endpoint_url: str = ""
+    s3_region: str = "auto"
+    s3_bucket: str = ""
+    s3_access_key_id: str = field(default="", repr=False)
+    s3_secret_access_key: str = field(default="", repr=False)
 
 
 @lru_cache
@@ -74,6 +80,12 @@ def get_settings() -> Settings:
         deepgram_tts_model=os.environ.get("DEEPGRAM_TTS_MODEL", "aura-2-thalia-en").strip(),
         recordings_dir=_recordings_dir(),
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
+        recordings_backend=os.environ.get("RECORDINGS_BACKEND", "").strip() or "local",
+        s3_endpoint_url=os.environ.get("S3_ENDPOINT_URL", "").strip(),
+        s3_region=os.environ.get("S3_REGION", "").strip() or "auto",
+        s3_bucket=os.environ.get("S3_BUCKET", "").strip(),
+        s3_access_key_id=os.environ.get("S3_ACCESS_KEY_ID", "").strip(),
+        s3_secret_access_key=os.environ.get("S3_SECRET_ACCESS_KEY", "").strip(),
     )
 
 
