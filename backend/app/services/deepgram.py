@@ -4,10 +4,11 @@ The browser never sees DEEPGRAM_API_KEY. It streams microphone audio to our
 WebSocket, and this module relays it to Deepgram's streaming /v1/listen API,
 turning Deepgram's messages into a small set of events:
 
-    {"type": "transcript", "text": "...", "is_final": bool}
+    {"type": "transcript", "text": "...", "raw": "...", "is_final": bool}
     {"type": "speech_started"}
     {"type": "utterance_end"}
 
+Final transcript events also include start and duration in seconds.
 Audio format (sent by the browser): 16-bit little-endian PCM, mono, 16 kHz.
 """
 from __future__ import annotations
@@ -27,8 +28,13 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from ..config import get_settings
+from .delivery import strip_disfluencies
 
 logger = logging.getLogger(__name__)
+# WebSocket trace logs include full frames. Keep this connection logger off
+# independently of application logging settings.
+_connection_logger = logging.Logger(f"{__name__}.connection")
+_connection_logger.disabled = True
 
 SAMPLE_RATE = 16_000
 LISTEN_URL = "wss://api.deepgram.com/v1/listen"
@@ -84,10 +90,15 @@ def to_event(message: dict[str, Any]) -> dict[str, Any] | None:
     kind = message.get("type")
     if kind == "Results":
         alternatives = (message.get("channel") or {}).get("alternatives") or [{}]
-        text = str(alternatives[0].get("transcript") or "").strip()
-        if not text:
+        raw = str(alternatives[0].get("transcript") or "").strip()
+        if not raw:
             return None
-        return {"type": "transcript", "text": text, "is_final": bool(message.get("is_final"))}
+        is_final = bool(message.get("is_final"))
+        event = {"type": "transcript", "text": strip_disfluencies(raw), "raw": raw, "is_final": is_final}
+        if is_final:
+            event["start"] = float(message.get("start") or 0)
+            event["duration"] = float(message.get("duration") or 0)
+        return event
     if kind == "SpeechStarted":
         return {"type": "speech_started"}
     if kind == "UtteranceEnd":
@@ -132,7 +143,7 @@ class _DeepgramStream:
                 except ValueError:
                     continue
                 if message.get("type") == "Error":
-                    logger.warning("Deepgram stream error: %s", message.get("description"))
+                    logger.warning("Deepgram reported a transcription stream error.")
                     continue
                 event = to_event(message)
                 if event is not None:
@@ -165,6 +176,7 @@ class DeepgramSpeechService:
                 "interim_results": "true",
                 "smart_format": "true",
                 "punctuate": "true",
+                "filler_words": "true",
                 "endpointing": 300,
                 "utterance_end_ms": 1000,
                 "vad_events": "true",
@@ -174,6 +186,7 @@ class DeepgramSpeechService:
             connection = await connect(
                 f"{LISTEN_URL}?{query}",
                 additional_headers={"Authorization": f"Token {api_key}"},
+                logger=_connection_logger,
                 open_timeout=10,
                 max_size=2**20,
             )

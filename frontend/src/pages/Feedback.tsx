@@ -4,9 +4,10 @@ import { useParams } from "react-router";
 import { AppHeader } from "../components/AppHeader";
 import { ScoreCard } from "../components/ScoreCard";
 import { Button, Icon, LinkButton, Spinner } from "../components/ui";
-import { api, ApiError, type FeedbackReport, type FollowUp, type InterviewDetail, type QuestionGrade } from "../lib/api";
+import { api, ApiError, type DeliverySummary, type FeedbackReport, type FollowUp, type InterviewDetail, type QuestionGrade } from "../lib/api";
 import { FullPageSpinner } from "../lib/auth";
 import { formatDate, levelLabel, usePageTitle } from "../lib/format";
+import { fillerNote, paceNote, presenceSummary } from "../lib/presence";
 
 function ListCard({ title, items }: { title: string; items: string[] }) {
   return (
@@ -78,6 +79,19 @@ function AnswerVideo({ interviewId, questionId }: { interviewId: number; questio
   );
 }
 
+function PresenceNotes({ delivery }: { delivery: DeliverySummary }) {
+  const pace = paceNote(delivery);
+  return (
+    <section className="mb-5 rounded-2xl border border-line bg-panel px-4 py-3">
+      <h3 className="mb-1 text-[13px] font-semibold">Presence</h3>
+      <ul className="space-y-1 text-[14px] leading-relaxed text-muted">
+        {pace && <li>{pace}</li>}
+        <li>{fillerNote(delivery)}</li>
+      </ul>
+    </section>
+  );
+}
+
 function AnswerRow({
   interviewId,
   questionId,
@@ -86,6 +100,7 @@ function AnswerRow({
   answer,
   hasRecording,
   grade,
+  delivery,
   followUps,
 }: {
   interviewId: number;
@@ -95,6 +110,7 @@ function AnswerRow({
   answer: string | null;
   hasRecording: boolean;
   grade: QuestionGrade | undefined;
+  delivery: DeliverySummary | null | undefined;
   followUps: FollowUp[];
 }) {
   const [open, setOpen] = useState(false);
@@ -133,6 +149,7 @@ function AnswerRow({
               <p className="text-[15px] leading-relaxed text-fg/90">{grade.comment}</p>
             </div>
           )}
+          {delivery && <PresenceNotes delivery={delivery} />}
           <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">Your answer</p>
           <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-fg/85">{answer ?? "No answer saved."}</p>
           {followUps.map((f) => (
@@ -211,6 +228,8 @@ export default function Feedback() {
   if (!interview) return <FullPageSpinner label="Loading feedback" />;
 
   const meta = `${interview.target_role} · ${levelLabel(interview.experience_level)} · ${formatDate(interview.created_at)}`;
+  const hasDelivery = interview.questions.some((question) => question.presence?.delivery);
+  const summary = presenceSummary(interview.questions);
 
   return (
     <div className="min-h-dvh">
@@ -220,6 +239,20 @@ export default function Feedback() {
           <h1 className="headline text-[44px] sm:text-[56px]">Your feedback.</h1>
           <p className="mt-3 text-[17px] text-muted">{meta}</p>
         </header>
+
+        {hasDelivery && (
+          <section className="card mt-6 px-5 py-4" aria-labelledby="presence-heading">
+            <h2 id="presence-heading" className="text-[15px] font-semibold">Presence</h2>
+            {summary && <p className="mt-1 text-[14px] text-muted">{summary}</p>}
+            <details className="mt-2 text-[13px] text-muted">
+              <summary className="w-fit cursor-pointer hover:text-fg">What is this?</summary>
+              <p className="mt-2 leading-relaxed">
+                These are rough coaching notes generated automatically. They don’t affect your score.
+                Video never leaves your device for this analysis.
+              </p>
+            </details>
+          </section>
+        )}
 
         {interview.status !== "completed" ? (
           <section className="card mt-10 flex flex-col items-start gap-5 p-8">
@@ -269,6 +302,7 @@ export default function Feedback() {
                 answer={q.answer_text}
                 hasRecording={q.has_recording}
                 grade={report?.question_grades?.find((g) => g.question_number === q.question_order)}
+                delivery={q.presence?.delivery}
                 followUps={q.follow_ups ?? []}
               />
             ))}

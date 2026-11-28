@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import { Button, ErrorNote, Icon, LinkButton, Logo, Spinner } from "../components/ui";
 import { LevelMeter } from "../components/Waveform";
-import { api, ApiError, type FollowUp, type InterviewDetail, type Question } from "../lib/api";
+import { api, ApiError, type FollowUp, type InterviewDetail, type PresenceDeliveryInput, type Question } from "../lib/api";
 import { FullPageSpinner } from "../lib/auth";
 import { levelLabel, usePageTitle } from "../lib/format";
 import { wakeAudio } from "../voice/audioMix";
@@ -15,6 +15,13 @@ import { useVoiceAnswer } from "../voice/useVoiceAnswer";
 const ANSWER_SECONDS = 180;
 const FOLLOW_UP_SECONDS = 120;
 const WARN_SECONDS = 30;
+const MAX_DELIVERY_SECONDS = 600;
+const MAX_RAW_TRANSCRIPT_LENGTH = 20000;
+
+interface PendingAnswer {
+  text: string;
+  delivery?: PresenceDeliveryInput;
+}
 
 type Mode = "voice" | "text";
 const MODE_KEY = "mockwright.answerMode";
@@ -191,7 +198,11 @@ export default function Interview() {
   const phaseRef = useRef<Phase>("waiting");
   phaseRef.current = phase;
   const runRef = useRef(0); // bumps per question so stale async steps are ignored
-  const pendingRef = useRef<string | null>(null); // an answer whose save failed, to retry
+  const pendingRef = useRef<PendingAnswer | null>(null); // an answer whose save failed, to retry
+  const modeRef = useRef(mode);
+  const usedTextRef = useRef(false);
+  const answerStartedRef = useRef(0);
+  const answerSecondsRef = useRef(0);
   const uploadsRef = useRef<Promise<void>[]>([]);
   const startedRef = useRef<string | null>(null);
   const finishHandledRef = useRef(true); // false while an answer is waiting to be saved
@@ -262,11 +273,14 @@ export default function Interview() {
     if (!["reading", "empty"].includes(phaseRef.current)) return;
     audio.stop();
     setSaveError(null);
+    answerStartedRef.current = performance.now();
+    phaseRef.current = "answering";
     setPhase("answering");
     setAttempt((a) => a + 1);
     camera.startClip(); // keeps going if this question's video is already recording
-    if (mode === "voice") void voice.start();
-  }, [audio, camera, mode, voice]);
+    if (modeRef.current === "voice") void voice.start();
+    else usedTextRef.current = true;
+  }, [audio, camera, voice]);
 
   /** Read the current line aloud, then start answering right away. */
   const beginTurn = useCallback(async () => {
@@ -286,12 +300,15 @@ export default function Interview() {
   useEffect(() => {
     if (!turnKey || startedRef.current === turnKey) return;
     startedRef.current = turnKey;
+    usedTextRef.current = modeRef.current === "text";
     if (needsClickFirst()) setPhase("waiting");
     else void beginTurn();
   }, [turnKey, beginTurn]);
 
   const finishAnswering = useCallback(() => {
     if (phaseRef.current !== "answering") return;
+    answerSecondsRef.current = Math.min(MAX_DELIVERY_SECONDS, (performance.now() - answerStartedRef.current) / 1000);
+    phaseRef.current = "finishing";
     setPhase("finishing");
     finishHandledRef.current = false;
     voice.stop();
@@ -319,14 +336,14 @@ export default function Interview() {
   );
 
   const save = useCallback(
-    async (text: string) => {
+    async (pending: PendingAnswer) => {
       if (!interview || !question) return;
       const answering = followUpRef.current;
-      pendingRef.current = text;
+      pendingRef.current = pending;
       setPhase("saving");
       setSaveError(null);
       try {
-        const result = await api.submitAnswer(interview.id, question.id, text, answering?.id);
+        const result = await api.submitAnswer(interview.id, question.id, pending.text, answering?.id, pending.delivery);
         pendingRef.current = null;
         setTyped("");
         voice.reset();
@@ -385,13 +402,22 @@ export default function Interview() {
       setPhase("empty"); // nothing heard: offer a retry instead of saving a blank answer
       return;
     }
-    void save(text);
-  }, [phase, voice.status, voice.transcript, mode, typed, save]);
+    const delivery = mode === "voice" && !usedTextRef.current
+      ? {
+          raw_transcript: Array.from(voice.rawTranscript).slice(0, MAX_RAW_TRANSCRIPT_LENGTH).join(""),
+          speaking_seconds: voice.speakingSeconds > 0 ? Math.min(MAX_DELIVERY_SECONDS, voice.speakingSeconds) : null,
+          answer_seconds: answerSecondsRef.current,
+        }
+      : undefined;
+    void save({ text, delivery });
+  }, [phase, voice.status, voice.transcript, voice.rawTranscript, voice.speakingSeconds, mode, typed, save]);
 
   const setMode = useCallback(
     (next: Mode) => {
-      if (next === mode) return;
+      if (next === modeRef.current) return;
+      modeRef.current = next;
       if (next === "text") {
+        usedTextRef.current = true;
         // Carry what was said so far into the text box.
         const spoken = [voice.transcript, voice.interim].filter(Boolean).join(" ").trim();
         if (spoken) setTyped((current) => (current ? `${current} ${spoken}` : spoken));
@@ -408,7 +434,7 @@ export default function Interview() {
         // Preference just won't persist.
       }
     },
-    [mode, typed, voice],
+    [typed, voice],
   );
 
   if (loadError) {

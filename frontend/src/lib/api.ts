@@ -52,6 +52,38 @@ export interface QuestionWithAnswer extends Question {
   answer_text: string | null;
   has_recording: boolean;
   follow_ups: FollowUp[];
+  presence: Presence | null;
+}
+
+export interface PresenceDeliveryInput {
+  raw_transcript: string;
+  speaking_seconds: number | null;
+  answer_seconds: number;
+}
+
+export interface DeliverySummary {
+  words: number;
+  seconds: number;
+  wpm: number;
+  seconds_source: "speech" | "timer";
+  filler_total: number;
+  filler_per_minute: number;
+  fillers: Record<string, number>;
+  top_filler: string | null;
+}
+
+interface Presence {
+  delivery: DeliverySummary | null;
+  vision: {
+    version: 1;
+    sampled_seconds: number;
+    face_visible_ratio: number;
+    eye_contact_ratio: number | null;
+    slouch_ratio: number | null;
+    head_movement_events: number;
+    baseline_ok: boolean;
+    moments: { t: number; kind: "look_away" | "slouch"; duration: number }[];
+  } | null;
 }
 
 export interface FeedbackReport {
@@ -288,9 +320,9 @@ export const api = {
     requestJson<CurrentQuestionResponse>(`/interviews/${id}/current-question`),
 
   /** Answer the current question, or the open follow-up on it when `followUpId` is given. */
-  submitAnswer: (id: number, questionId: number, answerText: string, followUpId?: number) =>
+  submitAnswer: (id: number, questionId: number, answerText: string, followUpId?: number, delivery?: PresenceDeliveryInput) =>
     requestJson<SubmitAnswerResponse>(`/interviews/${id}/answers`, {
-      json: { question_id: questionId, follow_up_id: followUpId ?? null, answer_text: answerText },
+      json: { question_id: questionId, follow_up_id: followUpId ?? null, answer_text: answerText, delivery },
     }),
 
   createFeedback: (id: number) =>

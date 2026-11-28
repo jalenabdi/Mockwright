@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field, field_validator
 
 from .interview import FollowUpOut, QuestionOut
+from .presence import PresenceDeliveryIn
 
 
 class TypedAnswerInput(BaseModel):
@@ -10,6 +11,7 @@ class TypedAnswerInput(BaseModel):
     # Set when answering a follow-up on question_id instead of the question itself.
     follow_up_id: int | None = None
     answer_text: str = Field(max_length=10_000)
+    delivery: PresenceDeliveryIn | None = None
 
     @field_validator("answer_text")
     @classmethod

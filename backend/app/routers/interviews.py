@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..dependencies import CurrentUser, DbSession, OwnedInterview
-from ..models import Answer, Feedback, FollowUp, Interview, InterviewQuestion, Resume
+from ..models import Answer, Feedback, FollowUp, Interview, InterviewQuestion, PresenceReport, Resume
 from ..schemas.feedback import FeedbackReport
 from ..schemas.interview import (
     CurrentQuestionResponse,
@@ -17,8 +17,10 @@ from ..schemas.interview import (
     QuestionWithAnswer,
     StartInterviewRequest,
 )
+from ..schemas.presence import PresenceOut, PresenceVisionIn
 from ..schemas.typed_answer import SubmitAnswerResponse, TypedAnswerInput, TypedAnswerReturn
 from ..services import interview_service
+from ..services.delivery import aggregate_delivery, measure_turn
 from ..services.exceptions import (
     AnswerAlreadyExistsError,
     BlankAnswerError,
@@ -28,6 +30,7 @@ from ..services.exceptions import (
     QuestionNotInInterviewError,
     QuestionOutOfOrderError,
 )
+from ..services.presence import report_for_update
 from ..services.recording_store import RecordingStorage, get_recording_store
 from ..services.question_generator import (
     TOTAL_QUESTIONS,
@@ -65,6 +68,15 @@ def _follow_up_out(follow_up: FollowUp) -> FollowUpOut:
     )
 
 
+def _presence_out(report: PresenceReport | None) -> PresenceOut | None:
+    if report is None:
+        return None
+    return PresenceOut(
+        delivery=aggregate_delivery(report.delivery["turns"]) if report.delivery else None,
+        vision=PresenceVisionIn.model_validate(report.vision) if report.vision is not None else None,
+    )
+
+
 def _load_detail(db: Session, interview_id: int) -> InterviewDetail:
     interview = db.scalar(
         select(Interview)
@@ -73,6 +85,7 @@ def _load_detail(db: Session, interview_id: int) -> InterviewDetail:
             selectinload(Interview.questions).selectinload(InterviewQuestion.answer),
             selectinload(Interview.questions).selectinload(InterviewQuestion.recording),
             selectinload(Interview.questions).selectinload(InterviewQuestion.follow_ups),
+            selectinload(Interview.questions).selectinload(InterviewQuestion.presence),
             selectinload(Interview.feedback),
         )
         .execution_options(populate_existing=True)
@@ -86,6 +99,7 @@ def _load_detail(db: Session, interview_id: int) -> InterviewDetail:
             answer_text=q.answer.answer_text if q.answer else None,
             has_recording=q.recording is not None,
             follow_ups=[_follow_up_out(f) for f in q.follow_ups],
+            presence=_presence_out(q.presence),
         )
         for q in interview.questions
     ]
@@ -185,6 +199,20 @@ def get_interview(interview: OwnedInterview, db: DbSession) -> InterviewDetail:
     return _load_detail(db, interview.id)
 
 
+@router.put("/{interview_id}/questions/{question_id}/presence", response_model=PresenceVisionIn)
+def upload_presence_vision(
+    question_id: int, payload: PresenceVisionIn, interview: OwnedInterview, db: DbSession,
+) -> PresenceVisionIn:
+    """Save or replace the vision metrics for a question."""
+    question = db.get(InterviewQuestion, question_id)
+    if question is None or question.interview_id != interview.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found.")
+    report = report_for_update(db, question_id)
+    report.vision = payload.model_dump(mode="json")
+    db.commit()
+    return payload
+
+
 @router.delete("/{interview_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_interview(interview: OwnedInterview, db: DbSession, store: Store) -> Response:
     """Delete the interview with its questions, answers, feedback and videos."""
@@ -232,17 +260,22 @@ def submit_answer(
     That is a follow-up on the same question, the next question, or neither
     once the interview is completed.
     """
+    voice = payload.delivery
+    delivery = (
+        measure_turn(payload.follow_up_id, voice.raw_transcript, voice.speaking_seconds, voice.answer_seconds)
+        if voice is not None else None
+    )
     try:
         if payload.follow_up_id is None:
             answer = interview_service.save_answer(
-                db, interview.id, payload.question_id, payload.answer_text
+                db, interview.id, payload.question_id, payload.answer_text, delivery=delivery
             )
             saved = TypedAnswerReturn(
                 id=answer.id, question_id=answer.interview_question_id, answer_text=answer.answer_text
             )
         else:
             follow_up = interview_service.save_follow_up_answer(
-                db, interview.id, payload.question_id, payload.follow_up_id, payload.answer_text
+                db, interview.id, payload.question_id, payload.follow_up_id, payload.answer_text, delivery=delivery
             )
             saved = TypedAnswerReturn(
                 id=follow_up.id,

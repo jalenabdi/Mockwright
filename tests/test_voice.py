@@ -1,4 +1,6 @@
 import asyncio
+import json
+import logging
 from contextlib import asynccontextmanager
 
 import pytest
@@ -167,13 +169,92 @@ def test_deepgram_messages_become_simple_events():
     results = {
         "type": "Results",
         "is_final": True,
-        "channel": {"alternatives": [{"transcript": " I owned the rollout. "}]},
+        "start": 1,
+        "duration": 2.5,
+        "channel": {"alternatives": [{"transcript": " Um, I owned, uh, the rollout. "}]},
     }
-    assert to_event(results) == {"type": "transcript", "text": "I owned the rollout.", "is_final": True}
+    final = to_event(results)
+    assert final == {
+        "type": "transcript", "text": "I owned the rollout.",
+        "raw": "Um, I owned, uh, the rollout.", "is_final": True, "start": 1.0, "duration": 2.5,
+    }
+    assert type(final["start"]) is float
+    assert to_event({**results, "is_final": False}) == {
+        "type": "transcript", "text": "I owned the rollout.",
+        "raw": "Um, I owned, uh, the rollout.", "is_final": False,
+    }
     assert to_event({**results, "channel": {"alternatives": [{"transcript": ""}]}}) is None
     assert to_event({"type": "SpeechStarted"}) == {"type": "speech_started"}
     assert to_event({"type": "UtteranceEnd"}) == {"type": "utterance_end"}
     assert to_event({"type": "Metadata"}) is None
+
+
+@pytest.mark.parametrize(
+    ("clean", "with_fillers"),
+    [
+        ("I owned the rollout.", "Um, I owned, uh, the rollout."),
+        ("I planned, tested, and shipped.", "I planned, um, tested, and shipped."),
+        ("I led it.", "Um, I led it."),
+        ("I led it.", "I led it, um."),
+        ("I led it. We shipped.", "I led it, uh. We shipped."),
+        ("I led it.", "Uh, um, I led it."),
+        ("I agreed.", "Mm-hmm, I agreed."),
+        ("We had one goal: ship on time.", "We had one goal: um, ship on time."),
+        ("We planned; then we shipped.", "We planned, uh; then we shipped."),
+        ("Did it work? It did.", "Did it work, um? Uh, it did."),
+    ],
+)
+def test_voice_answer_saves_identical_bytes_with_or_without_fillers(
+    client, auth_headers, start_interview, answer_current, clean, with_fillers,
+):
+    from backend.app.services.deepgram import to_event
+
+    saved = []
+    for transcript in (clean, with_fillers):
+        event = to_event({
+            "type": "Results", "is_final": True, "start": 0, "duration": 2,
+            "channel": {"alternatives": [{"transcript": transcript}]},
+        })
+        interview, _ = answer_current(start_interview(), event["text"])
+        detail = client.get(f"/interviews/{interview['id']}", headers=auth_headers).json()
+        saved.append(detail["questions"][0]["answer_text"].encode("utf-8"))
+
+    assert saved == [clean.encode("utf-8")] * 2
+
+
+def test_deepgram_connection_keeps_transcripts_out_of_logs(monkeypatch, caplog):
+    from backend.app.services import deepgram
+
+    private_text = "Um, private interview transcript."
+
+    class Connection:
+        async def __aiter__(self):
+            yield json.dumps({
+                "type": "Results", "is_final": True,
+                "channel": {"alternatives": [{"transcript": private_text}]},
+            })
+            yield json.dumps({"type": "Error", "description": private_text})
+
+        async def close(self):
+            pass
+
+    async def connect(*args, logger=None, **kwargs):
+        connection_logger = logger or logging.getLogger("websockets.client")
+        for level in (logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR, logging.CRITICAL):
+            connection_logger.log(level, "Received frame: %s", private_text)
+        return Connection()
+
+    async def relay():
+        service = deepgram.DeepgramSpeechService("test-key", "nova-3", "aura-2")
+        async with service.transcription() as stream:
+            return [event async for event in stream.events()]
+
+    monkeypatch.setattr(deepgram, "connect", connect)
+    with caplog.at_level(logging.DEBUG):
+        events = asyncio.run(relay())
+
+    assert events[0]["raw"] == private_text
+    assert private_text not in caplog.text
 
 
 class SilentAfterStopStream(FakeTranscriptionStream):

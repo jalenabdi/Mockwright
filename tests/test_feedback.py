@@ -58,6 +58,33 @@ def completed_interview(start_interview, answer_current):
     return interview
 
 
+def test_presence_does_not_change_scoring_input_or_report(
+    client, auth_headers, start_interview, feedback_generator,
+):
+    reports = []
+    for voice in (False, True):
+        interview = start_interview()
+        url = f"/interviews/{interview['id']}"
+        question = interview["current_question"]
+        for _ in range(5):
+            payload = {"question_id": question["id"], "answer_text": "We shipped."}
+            if voice:
+                payload["delivery"] = {
+                    "raw_transcript": "Um, we shipped.", "answer_seconds": 5, "speaking_seconds": 2,
+                }
+            response = client.post(f"{url}/answers", json=payload, headers=auth_headers)
+            assert response.status_code == 201, response.text
+            question = response.json()["next_question"]
+        response = client.post(f"{url}/feedback", headers=auth_headers)
+        assert response.status_code == 201, response.text
+        reports.append(client.get(url, headers=auth_headers).json()["feedback"])
+
+    legacy, with_presence = feedback_generator.calls
+    assert legacy == with_presence
+    assert [turn.answer.encode("utf-8") for turn in with_presence[1]] == [b"We shipped."] * 5
+    assert reports == [REPORT.model_dump(), REPORT.model_dump()]
+
+
 def test_feedback_is_refused_until_every_question_is_answered(client, auth_headers, start_interview, feedback_generator):
     interview = start_interview()
     response = client.post(f"/interviews/{interview['id']}/feedback", headers=auth_headers)
