@@ -330,6 +330,11 @@ export const api = {
     }
   }),
 
+  recordingUrl: (interviewId: number, questionId: number) =>
+    requestJson<{ url: string | null; mime_type: string; expires_in: number }>(
+      `/interviews/${interviewId}/questions/${questionId}/recording/url`,
+    ),
+
   recording: async (interviewId: number, questionId: number): Promise<Blob> => {
     const response = await request(`/interviews/${interviewId}/questions/${questionId}/recording`);
     return response.blob();
