@@ -24,6 +24,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
+from .gemini import REQUEST_TIMEOUT_MS, generate_with_fallback, get_gemini_client, is_retryable
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +219,6 @@ def _clean(text: object) -> str:
     return " ".join(str(text or "").split())
 
 
-QUESTION_TIMEOUT_MS = 10_000  # the lowest deadline Gemini accepts
 # Gemini usually answers in about a second, but now and then a request stalls
 # for 10 s or more. If one hasn't answered by then, send the same request again
 # and use whichever answers first.
@@ -238,7 +238,6 @@ class GeminiQuestionGenerator:
     def _get_client(self) -> Any:
         if self._client is None:
             if self._client_factory is None:
-                from .gemini import get_gemini_client
                 self._client_factory = get_gemini_client
             self._client = self._client_factory()
         return self._client
@@ -247,9 +246,12 @@ class GeminiQuestionGenerator:
         """Call Gemini, sending a second copy of the request if the first stalls."""
         client = self._get_client()
 
-        def call() -> Any:
-            return self._call(client, contents, system_instruction, schema)
+        def request(model: str) -> Any:
+            return self._hedged_call(lambda: self._call(client, model, contents, system_instruction, schema))
 
+        return generate_with_fallback(self._model, request)
+
+    def _hedged_call(self, call: Callable[[], Any]) -> Any:
         first = _hedge_pool.submit(call)
         done, _ = wait([first], timeout=self._hedge_after)
         if done:
@@ -260,25 +262,26 @@ class GeminiQuestionGenerator:
         while pending:
             done, pending = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
-                if future.exception() is None:
-                    return future.result()
                 error = future.exception()
+                if error is None:
+                    return future.result()
+                if not is_retryable(error):
+                    for remaining in pending:
+                        remaining.cancel()
+                    raise error
         assert error is not None
         raise error
 
-    def _call(self, client: Any, contents: str, system_instruction: str, schema: type[BaseModel]) -> Any:
+    def _call(self, client: Any, model: str, contents: str, system_instruction: str, schema: type[BaseModel]) -> Any:
         response = client.models.generate_content(
-            model=self._model,
+            model=model,
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=system_instruction,
                 response_mime_type="application/json",
                 response_schema=schema,
                 temperature=0.9,
-                # A question normally takes about a second. When Gemini stalls, each try
-                # gives up after 10 s instead of the client's 15 s, so with the one retry
-                # the question bank takes over in about 20 s instead of 30 s.
-                http_options=types.HttpOptions(timeout=QUESTION_TIMEOUT_MS),
+                http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
             ),
         )
         parsed = response.parsed

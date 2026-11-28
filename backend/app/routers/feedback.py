@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ..dependencies import DbSession, OwnedInterview
 from ..models import STATUS_COMPLETED, Feedback
 from ..schemas.feedback import FeedbackReport
+from ..services.gemini import GeminiRequestError
 from ..services.gemini_feedback import (
     FeedbackGenerationError,
     FeedbackGenerator,
@@ -65,7 +66,10 @@ def create_feedback(
             detail="Feedback is not available because the AI service is not configured.",
         )
     except FeedbackGenerationError as error:
-        logger.warning("Feedback generation failed for interview %s: %s", interview.id, error)
+        if isinstance(error.__cause__, GeminiRequestError):
+            logger.warning("Feedback generation failed for interview %s on %s", interview.id, error.__cause__)
+        else:
+            logger.warning("Feedback generation failed for interview %s: %s", interview.id, error)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=GENERATION_FAILED_DETAIL)
 
     try:
