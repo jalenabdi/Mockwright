@@ -7,6 +7,11 @@ export const WS_URL = API_URL.replace(/^http/, "ws");
 
 const TOKEN_KEY = "mockwright.token";
 export const UNAUTHORIZED_EVENT = "mockwright:unauthorized";
+const RECORDING_UPLOAD_DELAYS = [1000, 3000, 9000];
+
+type RecordingUpload =
+  | { mode: "server" }
+  | { mode: "direct"; url: string; method: "PUT"; headers: Record<string, string>; object_key: string };
 
 export type ExperienceLevel = "intern" | "entry-level" | "junior" | "senior";
 
@@ -271,11 +276,40 @@ export const api = {
     durationSeconds: number,
   ): Promise<void> => {
     const seconds = Math.max(0, Math.round(durationSeconds * 10) / 10);
-    await request(`/interviews/${interviewId}/questions/${questionId}/recording?duration_seconds=${seconds}`, {
-      method: "PUT",
-      body: video,
-      contentType: video.type || "video/webm",
-    });
+    const path = `/interviews/${interviewId}/questions/${questionId}/recording`;
+    const mimeType = video.type || "video/webm";
+    let upload: RecordingUpload | undefined;
+    let uploaded = false;
+    for (const [attempt, delay] of RECORDING_UPLOAD_DELAYS.entries()) {
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      try {
+        upload ??= await requestJson<RecordingUpload>(`${path}/uploads`, {
+          json: { mime_type: mimeType, size_bytes: video.size },
+        });
+        if (upload.mode === "server") {
+          await request(`${path}?duration_seconds=${seconds}`, { method: "PUT", body: video, contentType: mimeType });
+        } else {
+          if (!uploaded) {
+            const response = await fetch(upload.url, {
+              method: upload.method,
+              headers: upload.headers,
+              body: video,
+              credentials: "omit",
+              redirect: "error",
+            });
+            if (!response.ok) throw new Error("Could not upload the recording.");
+            uploaded = true;
+          }
+          // A retry after PUT succeeds only needs to finish saving the same key.
+          await request(`${path}/uploads/complete`, {
+            json: { object_key: upload.object_key, duration_seconds: seconds },
+          });
+        }
+        return;
+      } catch (caught) {
+        if (attempt === RECORDING_UPLOAD_DELAYS.length - 1) throw caught;
+      }
+    }
   },
 
   recording: async (interviewId: number, questionId: number): Promise<Blob> => {
