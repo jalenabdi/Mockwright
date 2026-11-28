@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 
 import { Button, ErrorNote, Logo } from "../components/ui";
 import { ApiError, wakeServer } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth, useWakingServer, WAKING_SERVER_MESSAGE } from "../lib/auth";
 import { usePageTitle } from "../lib/format";
 
 type Mode = "signup" | "login";
@@ -45,6 +45,7 @@ function AuthPage({ mode }: { mode: Mode }) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const wakingServer = useWakingServer(submitting);
 
   useEffect(wakeServer, []);
 
@@ -134,6 +135,9 @@ function AuthPage({ mode }: { mode: Mode }) {
           <Button type="submit" size="lg" loading={submitting} className="w-full">
             {copy.submit}
           </Button>
+          {wakingServer && (
+            <p className="text-center text-[14px] text-muted" role="status">{WAKING_SERVER_MESSAGE}</p>
+          )}
         </form>
 
         <p className="mt-10 text-center text-[15px] text-muted">

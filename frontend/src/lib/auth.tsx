@@ -14,6 +14,23 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+export const WAKING_SERVER_MESSAGE = "Waking up the server, this can take up to a minute…";
+
+export function useWakingServer(pending: boolean): boolean {
+  const [delayed, setDelayed] = useState(false);
+
+  useEffect(() => {
+    if (!pending) {
+      setDelayed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setDelayed(true), 3_000);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+
+  return pending && delayed;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setTokenState] = useState<string | null>(() => getToken());
   const [user, setUser] = useState<User | null>(null);
@@ -79,20 +96,21 @@ export function useAuth(): AuthState {
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { token, loading } = useAuth();
+  const wakingServer = useWakingServer(loading);
   const location = useLocation();
   if (!token) {
     const next = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/login?next=${next}`} replace />;
   }
-  if (loading) return <FullPageSpinner />;
+  if (loading) return <FullPageSpinner message={wakingServer ? WAKING_SERVER_MESSAGE : undefined} />;
   return <>{children}</>;
 }
 
-export function FullPageSpinner({ label = "Loading" }: { label?: string }) {
+export function FullPageSpinner({ label = "Loading", message }: { label?: string; message?: string }) {
   return (
-    <div className="flex min-h-dvh items-center justify-center" role="status" aria-live="polite">
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center" role="status" aria-live="polite">
       <span className="spinner size-6 rounded-full border-2 border-line-strong border-t-fg" />
-      <span className="sr-only">{label}</span>
+      <span className={message ? "text-[14px] text-muted" : "sr-only"}>{message ?? label}</span>
     </div>
   );
 }
