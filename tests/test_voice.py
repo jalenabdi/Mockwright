@@ -1,4 +1,6 @@
 import asyncio
+import json
+import logging
 from contextlib import asynccontextmanager
 
 import pytest
@@ -218,6 +220,41 @@ def test_voice_answer_saves_identical_bytes_with_or_without_fillers(
         saved.append(detail["questions"][0]["answer_text"].encode("utf-8"))
 
     assert saved == [clean.encode("utf-8")] * 2
+
+
+def test_deepgram_connection_keeps_transcripts_out_of_logs(monkeypatch, caplog):
+    from backend.app.services import deepgram
+
+    private_text = "Um, private interview transcript."
+
+    class Connection:
+        async def __aiter__(self):
+            yield json.dumps({
+                "type": "Results", "is_final": True,
+                "channel": {"alternatives": [{"transcript": private_text}]},
+            })
+            yield json.dumps({"type": "Error", "description": private_text})
+
+        async def close(self):
+            pass
+
+    async def connect(*args, logger=None, **kwargs):
+        connection_logger = logger or logging.getLogger("websockets.client")
+        for level in (logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR, logging.CRITICAL):
+            connection_logger.log(level, "Received frame: %s", private_text)
+        return Connection()
+
+    async def relay():
+        service = deepgram.DeepgramSpeechService("test-key", "nova-3", "aura-2")
+        async with service.transcription() as stream:
+            return [event async for event in stream.events()]
+
+    monkeypatch.setattr(deepgram, "connect", connect)
+    with caplog.at_level(logging.DEBUG):
+        events = asyncio.run(relay())
+
+    assert events[0]["raw"] == private_text
+    assert private_text not in caplog.text
 
 
 class SilentAfterStopStream(FakeTranscriptionStream):
