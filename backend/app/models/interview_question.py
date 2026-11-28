@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from .answer import Answer
     from .follow_up import FollowUp
     from .interview import Interview
+    from .presence import PresenceReport
     from .recording import Recording
 
 
@@ -46,5 +47,8 @@ class InterviewQuestion(Base):
         passive_deletes=True,
     )
     recording: Mapped[Recording | None] = relationship(
+        back_populates="question", cascade="all, delete-orphan", passive_deletes=True
+    )
+    presence: Mapped[PresenceReport | None] = relationship(
         back_populates="question", cascade="all, delete-orphan", passive_deletes=True
     )
