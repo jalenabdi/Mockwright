@@ -19,6 +19,7 @@ from ..schemas.interview import (
 )
 from ..schemas.typed_answer import SubmitAnswerResponse, TypedAnswerInput, TypedAnswerReturn
 from ..services import interview_service
+from ..services.delivery import measure_turn
 from ..services.exceptions import (
     AnswerAlreadyExistsError,
     BlankAnswerError,
@@ -232,17 +233,22 @@ def submit_answer(
     That is a follow-up on the same question, the next question, or neither
     once the interview is completed.
     """
+    voice = payload.delivery
+    delivery = (
+        measure_turn(payload.follow_up_id, voice.raw_transcript, voice.speaking_seconds, voice.answer_seconds)
+        if voice is not None else None
+    )
     try:
         if payload.follow_up_id is None:
             answer = interview_service.save_answer(
-                db, interview.id, payload.question_id, payload.answer_text
+                db, interview.id, payload.question_id, payload.answer_text, delivery=delivery
             )
             saved = TypedAnswerReturn(
                 id=answer.id, question_id=answer.interview_question_id, answer_text=answer.answer_text
             )
         else:
             follow_up = interview_service.save_follow_up_answer(
-                db, interview.id, payload.question_id, payload.follow_up_id, payload.answer_text
+                db, interview.id, payload.question_id, payload.follow_up_id, payload.answer_text, delivery=delivery
             )
             saved = TypedAnswerReturn(
                 id=follow_up.id,

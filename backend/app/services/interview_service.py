@@ -25,6 +25,7 @@ from ..models import (
     Interview,
     InterviewQuestion,
 )
+from .delivery import DeliveryTurn
 from .exceptions import (
     AnswerAlreadyExistsError,
     BlankAnswerError,
@@ -33,6 +34,7 @@ from .exceptions import (
     QuestionNotInInterviewError,
     QuestionOutOfOrderError,
 )
+from .presence import record_delivery
 from .question_generator import (
     MAX_FOLLOW_UPS,
     TOTAL_QUESTIONS,
@@ -234,7 +236,10 @@ def _clean_answer(answer_text: str) -> str:
     return stripped
 
 
-def save_answer(db: Session, interview_id: int, question_id: int, answer_text: str) -> Answer:
+def save_answer(
+    db: Session, interview_id: int, question_id: int, answer_text: str,
+    *, delivery: DeliveryTurn | None = None,
+) -> Answer:
     """Save the answer to the current main question.
 
     Runs as one transaction that locks the interview row (SELECT ... FOR
@@ -256,6 +261,8 @@ def save_answer(db: Session, interview_id: int, question_id: int, answer_text: s
 
         answer = Answer(interview_question_id=question_id, answer_text=text)
         db.add(answer)
+        if delivery is not None:
+            record_delivery(db, question_id, delivery)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -268,7 +275,8 @@ def save_answer(db: Session, interview_id: int, question_id: int, answer_text: s
 
 
 def save_follow_up_answer(
-    db: Session, interview_id: int, question_id: int, follow_up_id: int, answer_text: str
+    db: Session, interview_id: int, question_id: int, follow_up_id: int, answer_text: str,
+    *, delivery: DeliveryTurn | None = None,
 ) -> FollowUp:
     """Save the answer to the open follow-up on the current question."""
     text = _clean_answer(answer_text)
@@ -291,6 +299,8 @@ def save_follow_up_answer(
             raise QuestionOutOfOrderError(f"Follow-up {follow_up_id!r} is not on the current question.")
 
         follow_up.answer_text = text
+        if delivery is not None:
+            record_delivery(db, question_id, delivery)
         db.commit()
     except Exception:
         db.rollback()
