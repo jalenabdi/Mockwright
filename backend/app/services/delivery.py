@@ -1,4 +1,4 @@
-﻿"""Calculate delivery metrics from a single voice turn or a whole question."""
+"""Calculate delivery metrics from a single voice turn or a whole question."""
 
 import re
 from collections import Counter
@@ -29,7 +29,7 @@ class DeliverySummary(TypedDict):
 
 _DISFLUENCY = r"\b(?:um|uh|erm|hmm|mhm|mm-hmm)\b"
 _DISFLUENCIES = re.compile(
-    rf"[,;:]?\s*{_DISFLUENCY}(?:[,;:]?\s*{_DISFLUENCY})*"
+    rf"(?:[,;:]\s*+|(?<!\s)\s++)?{_DISFLUENCY}(?:[,;:]?\s*{_DISFLUENCY})*"
     r"[,;:]?\s*(?P<stop>[.!?]+)?\s*",
     re.IGNORECASE,
 )
@@ -53,16 +53,18 @@ def strip_disfluencies(text: str) -> str:
     capitalize_next = False
     for match in _DISFLUENCIES.finditer(text):
         prefix = text[end:match.start()]
-        if capitalize_next:
-            prefix = prefix[:1].upper() + prefix[1:]
-        pieces.append(prefix)
-        at_sentence_start = match.start() == 0 or text[match.start() - 1] in ".!?"
-        if match["stop"] and not at_sentence_start:
-            pieces.append(match["stop"])
+        if prefix:
+            pieces.append(prefix[:1].upper() + prefix[1:] if capitalize_next else prefix)
+        at_sentence_start = (
+            not pieces or (not prefix and capitalize_next) or text[match.start() - 1] in ".!?"
+        )
+        stop = match["stop"]
+        if stop and not at_sentence_start:
+            pieces.append(stop)
         next_char = text[match.end():match.end() + 1]
-        if match.start() > 0 and next_char and next_char not in ",;:.!?":
+        if pieces and next_char and next_char not in ",;:.!?" and not _DISFLUENCIES.match(text, match.end()):
             pieces.append(" ")
-        capitalize_next = at_sentence_start
+        capitalize_next = at_sentence_start or bool(stop)
         end = match.end()
     tail = text[end:]
     pieces.append(tail[:1].upper() + tail[1:] if capitalize_next else tail)
@@ -78,12 +80,15 @@ def measure_turn(
     fillers = {term: len(pattern.findall(raw_transcript)) for term, pattern in _FILLERS.items()}
     fillers["so"] = len(_SENTENCE_SO.findall(raw_transcript))
     fillers["like"] = sum(match["filler"] is not None for match in _LIKE.finditer(raw_transcript))
-    use_speech = speaking_seconds is not None and speaking_seconds > 0
+    seconds = answer_seconds
+    source: SecondsSource = "timer"
+    if speaking_seconds is not None and speaking_seconds > 0:
+        seconds, source = speaking_seconds, "speech"
     return {
         "follow_up_id": follow_up_id,
         "words": len(_WORD.findall(strip_disfluencies(raw_transcript))),
-        "seconds": speaking_seconds if speaking_seconds is not None and use_speech else answer_seconds,
-        "seconds_source": "speech" if use_speech else "timer",
+        "seconds": seconds,
+        "seconds_source": source,
         "fillers": {term: count for term, count in fillers.items() if count},
     }
 

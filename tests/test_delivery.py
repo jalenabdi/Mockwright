@@ -38,6 +38,8 @@ def test_filler_counts(sentence, fillers):
         ("I  shipped, and it worked.", "I  shipped, and it worked."),
         ("Um, uh.", ""),
         ("We shipped. Um.", "We shipped."),
+        ("Um. Uh. We shipped.", "We shipped."),
+        ("We shipped, um. Uh, then we tested.", "We shipped. Then we tested."),
     ],
 )
 def test_strip_disfluencies(raw, clean):
