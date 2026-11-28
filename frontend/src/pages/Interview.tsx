@@ -9,6 +9,7 @@ import { levelLabel, usePageTitle } from "../lib/format";
 import { wakeAudio } from "../voice/audioMix";
 import { useCamera, type CameraStatus, type Clip } from "../voice/useCamera";
 import { formatClock, useCountdown } from "../voice/useCountdown";
+import { usePresence } from "../voice/usePresence";
 import { useQuestionAudio, type SpokenLine } from "../voice/useQuestionAudio";
 import { useVoiceAnswer } from "../voice/useVoiceAnswer";
 
@@ -194,6 +195,7 @@ export default function Interview() {
   const audio = useQuestionAudio(interviewId);
   const voice = useVoiceAnswer(interviewId, { onSpeechStart: audio.stop });
   const camera = useCamera();
+  const { start: startPresence, setAnswering: setPresenceAnswering, beginSegment, endSegment, stop: stopPresence } = usePresence();
 
   const phaseRef = useRef<Phase>("waiting");
   phaseRef.current = phase;
@@ -261,6 +263,18 @@ export default function Interview() {
     void startCamera();
   }, [startCamera]);
 
+  const canTrackPresence = camera.status === "on" && Boolean(question) && !loadError;
+  useEffect(() => {
+    if (!canTrackPresence || !camera.stream) return;
+    startPresence(camera.stream);
+    return stopPresence;
+  }, [camera.stream, canTrackPresence, startPresence, stopPresence]);
+
+  const startCameraClip = camera.startClip;
+  const startQuestionClip = useCallback((questionId: number) => {
+    if (startCameraClip()) beginSegment(questionId);
+  }, [startCameraClip, beginSegment]);
+
   const currentLine = useCallback((): SpokenLine | null => {
     if (!question) return null;
     const open = followUpRef.current;
@@ -277,10 +291,11 @@ export default function Interview() {
     phaseRef.current = "answering";
     setPhase("answering");
     setAttempt((a) => a + 1);
-    camera.startClip(); // keeps going if this question's video is already recording
+    if (question) startQuestionClip(question.id); // keeps going if this question's video is already recording
+    setPresenceAnswering(true);
     if (modeRef.current === "voice") void voice.start();
     else usedTextRef.current = true;
-  }, [audio, camera, voice]);
+  }, [audio, question, setPresenceAnswering, startQuestionClip, voice]);
 
   /** Read the current line aloud, then start answering right away. */
   const beginTurn = useCallback(async () => {
@@ -290,11 +305,11 @@ export default function Interview() {
     setPhase("reading");
     await wakeAudio(); // lets the video record the interviewer's voice too
     if (run !== runRef.current) return;
-    camera.startClip();
+    startQuestionClip(line.questionId);
     await audio.play(line);
     if (run !== runRef.current || phaseRef.current !== "reading") return;
     startAnswering();
-  }, [audio, camera, currentLine, startAnswering]);
+  }, [audio, currentLine, startAnswering, startQuestionClip]);
 
   // Start each new question or follow-up once it's loaded (after a click if the browser needs one).
   useEffect(() => {
@@ -310,9 +325,10 @@ export default function Interview() {
     answerSecondsRef.current = Math.min(MAX_DELIVERY_SECONDS, (performance.now() - answerStartedRef.current) / 1000);
     phaseRef.current = "finishing";
     setPhase("finishing");
+    setPresenceAnswering(false);
     finishHandledRef.current = false;
     voice.stop();
-  }, [voice]);
+  }, [setPresenceAnswering, voice]);
 
   const answerLeft = useCountdown(
     followUp ? FOLLOW_UP_SECONDS : ANSWER_SECONDS,
@@ -324,6 +340,10 @@ export default function Interview() {
   /** The question is over: finish its video and upload it in the background. */
   const closeQuestionVideo = useCallback(
     async (interviewId: number, closed: Question) => {
+      const segment = endSegment();
+      if (segment?.questionId === closed.id) {
+        uploadsRef.current.push(api.uploadPresence(interviewId, closed.id, segment.metrics).catch(() => undefined));
+      }
       const clip: Clip | null = await camera.stopClip();
       if (!clip) return;
       uploadsRef.current.push(
@@ -332,7 +352,7 @@ export default function Interview() {
         }),
       );
     },
-    [camera],
+    [camera, endSegment],
   );
 
   const save = useCallback(

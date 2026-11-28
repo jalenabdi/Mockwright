@@ -103,6 +103,7 @@ export function useCamera() {
     recorderRef.current = recorder;
     startedAtRef.current = performance.now();
     setRecording(true);
+    return true;
   }, []);
 
   /** Finish the current clip. Resolves to null if nothing was being recorded. */

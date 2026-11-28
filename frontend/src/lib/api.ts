@@ -203,6 +203,8 @@ interface RequestOptions {
   json?: unknown;
   form?: Record<string, string>;
   auth?: boolean;
+  ignoreUnauthorized?: boolean;
+  signal?: AbortSignal;
   /** Raw body (e.g. a video Blob) sent with its own Content-Type. */
   body?: Blob;
   contentType?: string;
@@ -229,12 +231,13 @@ async function request(path: string, options: RequestOptions = {}): Promise<Resp
       method: options.method ?? (body ? "POST" : "GET"),
       headers,
       body,
+      signal: options.signal,
     });
   } catch {
     throw new ApiError(0, "Can't reach Mockwright right now. Check your connection and try again.");
   }
 
-  if (response.status === 401 && options.auth !== false) {
+  if (response.status === 401 && options.auth !== false && !options.ignoreUnauthorized) {
     setToken(null);
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   }
@@ -332,6 +335,15 @@ export const api = {
 
   deleteInterview: async (id: number): Promise<void> => {
     await request(`/interviews/${id}`, { method: "DELETE" });
+  },
+
+  uploadPresence: async (interviewId: number, questionId: number, metrics: PresenceVisionIn): Promise<void> => {
+    await request(`/interviews/${interviewId}/questions/${questionId}/presence`, {
+      method: "PUT",
+      json: metrics,
+      ignoreUnauthorized: true,
+      signal: AbortSignal.timeout(5000),
+    });
   },
 
   uploadRecording: (
