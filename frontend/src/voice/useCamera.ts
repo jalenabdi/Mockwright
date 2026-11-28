@@ -83,7 +83,7 @@ export function useCamera() {
     }
   }, []);
 
-  /** Start a new clip. Does nothing if one is already recording. */
+  /** Start a new clip and return its start time. Does nothing if one is already recording. */
   const startClip = useCallback(() => {
     const media = streamRef.current;
     const format = pickFormat();
@@ -103,6 +103,7 @@ export function useCamera() {
     recorderRef.current = recorder;
     startedAtRef.current = performance.now();
     setRecording(true);
+    return startedAtRef.current;
   }, []);
 
   /** Finish the current clip. Resolves to null if nothing was being recorded. */

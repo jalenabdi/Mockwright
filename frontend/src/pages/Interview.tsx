@@ -6,9 +6,11 @@ import { LevelMeter } from "../components/Waveform";
 import { api, ApiError, type FollowUp, type InterviewDetail, type PresenceDeliveryInput, type Question } from "../lib/api";
 import { FullPageSpinner } from "../lib/auth";
 import { levelLabel, usePageTitle } from "../lib/format";
+import { disableInterviewPresence, readInterviewPresence } from "../lib/presencePreference";
 import { wakeAudio } from "../voice/audioMix";
 import { useCamera, type CameraStatus, type Clip } from "../voice/useCamera";
 import { formatClock, useCountdown } from "../voice/useCountdown";
+import { usePresence } from "../voice/usePresence";
 import { useQuestionAudio, type SpokenLine } from "../voice/useQuestionAudio";
 import { useVoiceAnswer } from "../voice/useVoiceAnswer";
 
@@ -101,7 +103,12 @@ const CAMERA_MESSAGES: Partial<Record<CameraStatus, string>> = {
   lost: "The camera stopped working, so the rest of this interview won’t be recorded. Reload the page to turn it back on.",
 };
 
-function CameraTile({ stream, status, recording }: { stream: MediaStream | null; status: CameraStatus; recording: boolean }) {
+function CameraTile({ stream, status, recording, turnPresenceOff }: {
+  stream: MediaStream | null;
+  status: CameraStatus;
+  recording: boolean;
+  turnPresenceOff?: () => void;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -137,10 +144,22 @@ function CameraTile({ stream, status, recording }: { stream: MediaStream | null;
         </div>
       )}
       {recording && (
-        <span className="absolute left-3 top-3 flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[12px] font-semibold text-fg">
-          <span className="rec-dot size-2 rounded-full bg-danger" aria-hidden="true" />
-          REC
-        </span>
+        <div className="absolute left-3 top-3 flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[12px] font-semibold text-fg">
+            <span className="rec-dot size-2 rounded-full bg-danger" aria-hidden="true" />
+            REC
+          </span>
+          {turnPresenceOff && (
+            <button
+              type="button"
+              onClick={turnPresenceOff}
+              aria-label="Presence on. Turn off for the rest of this interview"
+              className="rounded-full bg-black/65 px-2.5 py-1 text-[12px] font-semibold text-fg hover:bg-panel-2"
+            >
+              Presence on
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -174,7 +193,8 @@ export default function Interview() {
   const interviewId = Number(idParam);
   const navigate = useNavigate();
   const location = useLocation();
-  const preloaded = (location.state as { interview?: InterviewDetail } | null)?.interview;
+  const setup = location.state as { interview?: InterviewDetail; presenceEnabled?: boolean } | null;
+  const preloaded = setup?.interview;
 
   const [interview, setInterview] = useState<InterviewDetail | null>(
     preloaded && preloaded.id === interviewId ? preloaded : null,
@@ -190,10 +210,17 @@ export default function Interview() {
   const [attempt, setAttempt] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [uploadWarning, setUploadWarning] = useState<string | null>(null);
+  const [presenceEnabled, setPresenceEnabled] = useState(() =>
+    readInterviewPresence(interviewId, setup?.presenceEnabled),
+  );
 
   const audio = useQuestionAudio(interviewId);
   const voice = useVoiceAnswer(interviewId, { onSpeechStart: audio.stop });
   const camera = useCamera();
+  const {
+    start: startPresence, setAnswering: setPresenceAnswering, beginSegment, endSegment,
+    stop: stopPresence, status: presenceStatus,
+  } = usePresence();
 
   const phaseRef = useRef<Phase>("waiting");
   phaseRef.current = phase;
@@ -261,6 +288,25 @@ export default function Interview() {
     void startCamera();
   }, [startCamera]);
 
+  const canTrackPresence = presenceEnabled && camera.status === "on" && Boolean(question) && !loadError;
+  useEffect(() => {
+    if (!canTrackPresence || !camera.stream) return;
+    startPresence(camera.stream);
+    return stopPresence;
+  }, [camera.stream, canTrackPresence, startPresence, stopPresence]);
+
+  function turnPresenceOff() {
+    stopPresence();
+    setPresenceEnabled(false);
+    disableInterviewPresence(interviewId);
+  }
+
+  const startCameraClip = camera.startClip;
+  const startQuestionClip = useCallback((questionId: number) => {
+    const startedAt = startCameraClip();
+    if (startedAt !== undefined && presenceEnabled) beginSegment(questionId, startedAt);
+  }, [startCameraClip, beginSegment, presenceEnabled]);
+
   const currentLine = useCallback((): SpokenLine | null => {
     if (!question) return null;
     const open = followUpRef.current;
@@ -277,10 +323,11 @@ export default function Interview() {
     phaseRef.current = "answering";
     setPhase("answering");
     setAttempt((a) => a + 1);
-    camera.startClip(); // keeps going if this question's video is already recording
+    if (question) startQuestionClip(question.id); // keeps going if this question's video is already recording
+    setPresenceAnswering(true);
     if (modeRef.current === "voice") void voice.start();
     else usedTextRef.current = true;
-  }, [audio, camera, voice]);
+  }, [audio, question, setPresenceAnswering, startQuestionClip, voice]);
 
   /** Read the current line aloud, then start answering right away. */
   const beginTurn = useCallback(async () => {
@@ -290,11 +337,11 @@ export default function Interview() {
     setPhase("reading");
     await wakeAudio(); // lets the video record the interviewer's voice too
     if (run !== runRef.current) return;
-    camera.startClip();
+    startQuestionClip(line.questionId);
     await audio.play(line);
     if (run !== runRef.current || phaseRef.current !== "reading") return;
     startAnswering();
-  }, [audio, camera, currentLine, startAnswering]);
+  }, [audio, currentLine, startAnswering, startQuestionClip]);
 
   // Start each new question or follow-up once it's loaded (after a click if the browser needs one).
   useEffect(() => {
@@ -310,9 +357,10 @@ export default function Interview() {
     answerSecondsRef.current = Math.min(MAX_DELIVERY_SECONDS, (performance.now() - answerStartedRef.current) / 1000);
     phaseRef.current = "finishing";
     setPhase("finishing");
+    setPresenceAnswering(false);
     finishHandledRef.current = false;
     voice.stop();
-  }, [voice]);
+  }, [setPresenceAnswering, voice]);
 
   const answerLeft = useCountdown(
     followUp ? FOLLOW_UP_SECONDS : ANSWER_SECONDS,
@@ -324,6 +372,10 @@ export default function Interview() {
   /** The question is over: finish its video and upload it in the background. */
   const closeQuestionVideo = useCallback(
     async (interviewId: number, closed: Question) => {
+      const segment = endSegment();
+      if (segment?.questionId === closed.id) {
+        uploadsRef.current.push(api.uploadPresence(interviewId, closed.id, segment.metrics).catch(() => undefined));
+      }
       const clip: Clip | null = await camera.stopClip();
       if (!clip) return;
       uploadsRef.current.push(
@@ -332,7 +384,7 @@ export default function Interview() {
         }),
       );
     },
-    [camera],
+    [camera, endSegment],
   );
 
   const save = useCallback(
@@ -508,7 +560,13 @@ export default function Interview() {
         </div>
 
         <aside className="w-full max-w-[280px] justify-self-center sm:max-w-[400px] [grid-area:c] lg:sticky lg:top-8 lg:max-w-none lg:self-start" aria-label="Camera">
-          <CameraTile stream={camera.stream} status={camera.status} recording={camera.recording} />
+          <CameraTile
+            stream={camera.stream}
+            status={camera.status}
+            recording={camera.recording}
+            turnPresenceOff={canTrackPresence && presenceStatus !== "off" && presenceStatus !== "unavailable"
+              ? turnPresenceOff : undefined}
+          />
           {camera.stream && (
             <p className="mt-3 text-center text-[13px] text-faint">
               {camera.recording
