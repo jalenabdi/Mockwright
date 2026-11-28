@@ -29,10 +29,11 @@ class DeliverySummary(TypedDict):
 
 _DISFLUENCY = r"\b(?:um|uh|erm|hmm|mhm|mm-hmm)\b"
 _DISFLUENCIES = re.compile(
-    rf"(?:[,;:]\s*+|(?<!\s)\s++)?{_DISFLUENCY}(?:[,;:]?\s*{_DISFLUENCY})*"
-    r"[,;:]?\s*(?P<stop>[.!?]+)?\s*",
+    rf"(?:(?P<before>[,;:])\s*+|(?<!\s)\s++)?{_DISFLUENCY}(?:,?\s*{_DISFLUENCY})*"
+    r"(?P<after>[,;:])?\s*(?P<stop>[.!?]+)?\s*",
     re.IGNORECASE,
 )
+_LIST_CONTINUATION = re.compile(r"[^.!?;:]*,")
 _FILLERS = {
     term: re.compile(r"\b" + r"\s+".join(term.split()) + r"\b", re.IGNORECASE)
     for term in ("um", "uh", "you know", "kind of", "sort of", "basically", "actually")
@@ -59,13 +60,25 @@ def strip_disfluencies(text: str) -> str:
             not pieces or (not prefix and capitalize_next) or text[match.start() - 1] in ".!?"
         )
         stop = match["stop"]
-        if stop and not at_sentence_start:
-            pieces.append(stop)
-        next_char = text[match.end():match.end() + 1]
-        if pieces and next_char and next_char not in ",;:.!?" and not _DISFLUENCIES.match(text, match.end()):
+        end = match.end()
+        next_match = _DISFLUENCIES.search(text, end)
+        if not at_sentence_start:
+            before, after = match["before"], match["after"]
+            if stop:
+                pieces.append(stop)
+            elif before in (";", ":"):
+                pieces.append(before)
+            elif after in (";", ":"):
+                pieces.append(after)
+            elif "," in (before, after) and _LIST_CONTINUATION.match(
+                text, end, next_match.start() if next_match else len(text)
+            ):
+                # A later comma in the same phrase signals a list separator.
+                pieces.append(",")
+        next_char = text[end:end + 1]
+        if pieces and next_char and next_char not in ",;:.!?" and (not next_match or next_match.start() != end):
             pieces.append(" ")
         capitalize_next = at_sentence_start or bool(stop)
-        end = match.end()
     tail = text[end:]
     pieces.append(tail[:1].upper() + tail[1:] if capitalize_next else tail)
     return "".join(pieces)

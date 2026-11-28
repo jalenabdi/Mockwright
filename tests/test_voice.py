@@ -187,13 +187,28 @@ def test_deepgram_messages_become_simple_events():
     assert to_event({"type": "Metadata"}) is None
 
 
+@pytest.mark.parametrize(
+    ("clean", "with_fillers"),
+    [
+        ("I owned the rollout.", "Um, I owned, uh, the rollout."),
+        ("I planned, tested, and shipped.", "I planned, um, tested, and shipped."),
+        ("I led it.", "Um, I led it."),
+        ("I led it.", "I led it, um."),
+        ("I led it. We shipped.", "I led it, uh. We shipped."),
+        ("I led it.", "Uh, um, I led it."),
+        ("I agreed.", "Mm-hmm, I agreed."),
+        ("We had one goal: ship on time.", "We had one goal: um, ship on time."),
+        ("We planned; then we shipped.", "We planned, uh; then we shipped."),
+        ("Did it work? It did.", "Did it work, um? Uh, it did."),
+    ],
+)
 def test_voice_answer_saves_identical_bytes_with_or_without_fillers(
-    client, auth_headers, start_interview, answer_current
+    client, auth_headers, start_interview, answer_current, clean, with_fillers,
 ):
     from backend.app.services.deepgram import to_event
 
     saved = []
-    for transcript in ("I owned the rollout.", "Um, I owned, uh, the rollout."):
+    for transcript in (clean, with_fillers):
         event = to_event({
             "type": "Results", "is_final": True, "start": 0, "duration": 2,
             "channel": {"alternatives": [{"transcript": transcript}]},
@@ -202,7 +217,7 @@ def test_voice_answer_saves_identical_bytes_with_or_without_fillers(
         detail = client.get(f"/interviews/{interview['id']}", headers=auth_headers).json()
         saved.append(detail["questions"][0]["answer_text"].encode("utf-8"))
 
-    assert saved == [b"I owned the rollout.", b"I owned the rollout."]
+    assert saved == [clean.encode("utf-8")] * 2
 
 
 class SilentAfterStopStream(FakeTranscriptionStream):
