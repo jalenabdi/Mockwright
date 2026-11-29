@@ -26,7 +26,7 @@ function percent(ratio: number): string {
 export function PresenceOverview({ questions }: { questions: readonly QuestionWithAnswer[] }) {
   const overview = interviewOverview(questions);
   if (!overview) return null;
-  const { pace, fillers, eyeContact, posture } = overview;
+  const { pace, fillers, eyeContact, posture, rows } = overview;
 
   return (
     <section className="card mt-6 p-4 sm:p-6" aria-labelledby="presence-heading">
@@ -70,6 +70,29 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
           </MetricTile>
         )}
       </div>
+      <table className="mt-5 w-full border-collapse text-left text-xs sm:text-sm">
+        <caption className="pb-2 text-left text-sm font-semibold">By question</caption>
+        <thead className="text-muted">
+          <tr className="border-b border-line-strong">
+            <th scope="col" className="py-2 pr-2 font-medium">Q#</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium">WPM</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium">Fillers</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium">Eye contact</th>
+            <th scope="col" className="py-2 pl-2 font-medium">Posture</th>
+          </tr>
+        </thead>
+        <tbody className="tabular-nums">
+          {rows.map(({ id, order, wpm, fillers, eyeContact, posture }) => (
+            <tr key={id} className="border-b border-line">
+              <th scope="row" className="py-2 pr-2 font-medium">Q{order}</th>
+              <td className="px-2 py-2 text-right">{wpm === null ? "—" : Math.round(wpm)}</td>
+              <td className="px-2 py-2 text-right">{fillers ?? "—"}</td>
+              <td className="px-2 py-2 text-right">{eyeContact === null ? "—" : percent(eyeContact)}</td>
+              <td className="py-2 pl-2">{posture ?? "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }
