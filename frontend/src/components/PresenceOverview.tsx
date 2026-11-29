@@ -1,0 +1,57 @@
+import type { ReactNode } from "react";
+
+import type { QuestionWithAnswer } from "../lib/api";
+import { interviewOverview } from "../lib/presenceOverview";
+
+function MetricTile({ title, value, children }: { title: string; value: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 rounded-2xl border border-line bg-panel-2 p-4 sm:p-5">
+      <h3 className="text-sm font-semibold text-muted">{title}</h3>
+      <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">{value}</p>
+      <div className="mt-2 space-y-1 text-sm leading-relaxed text-muted">{children}</div>
+    </div>
+  );
+}
+
+const rateFormat = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+
+function rateLabel(rate: number): string {
+  return rate > 0 && rateFormat.format(rate) === "0" ? "Less than 0.1" : rateFormat.format(rate);
+}
+
+export function PresenceOverview({ questions }: { questions: readonly QuestionWithAnswer[] }) {
+  const overview = interviewOverview(questions);
+  if (!overview) return null;
+  const { pace, fillers } = overview;
+
+  return (
+    <section className="card mt-6 p-4 sm:p-6" aria-labelledby="presence-heading">
+      <h2 id="presence-heading" className="text-xl font-bold tracking-tight">Presence</h2>
+      <p className="mt-1 text-sm text-muted">Rough coaching notes from your interview</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        {pace && (
+          <MetricTile title="Pace" value={`~${Math.round(pace.wpm)} wpm`}>
+            <p className="first-letter:uppercase">{pace.band} · {pace.duration}</p>
+            {pace.range && <p>{pace.range}</p>}
+            {pace.timingNote && <p>{pace.timingNote}</p>}
+          </MetricTile>
+        )}
+        {fillers && (
+          <MetricTile title="Filler words" value={`${fillers.total} detected`}>
+            {fillers.perMinute !== null && <p>{rateLabel(fillers.perMinute)} per minute</p>}
+            {fillers.breakdown.length > 0 && (
+              <ul aria-label="Most common filler words" className="flex flex-wrap gap-1.5 pt-1">
+                {fillers.breakdown.map(({ term, count }) => (
+                  <li key={term} className="rounded-full border border-line-strong bg-panel px-2.5 py-0.5 text-xs tabular-nums text-fg">
+                    {term} ×{count}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {fillers.comparison && <p>{fillers.comparison}</p>}
+          </MetricTile>
+        )}
+      </div>
+    </section>
+  );
+}
