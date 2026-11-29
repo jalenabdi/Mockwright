@@ -5,10 +5,10 @@ import { AppHeader } from "../components/AppHeader";
 import { PresenceOverview } from "../components/PresenceOverview";
 import { ScoreCard } from "../components/ScoreCard";
 import { Button, Icon, LinkButton, Spinner } from "../components/ui";
-import { api, ApiError, type DeliverySummary, type FeedbackReport, type FollowUp, type InterviewDetail, type QuestionGrade } from "../lib/api";
+import { api, ApiError, type DeliverySummary, type FeedbackReport, type FollowUp, type InterviewDetail, type PresenceVisionIn, type QuestionGrade } from "../lib/api";
 import { FullPageSpinner } from "../lib/auth";
 import { formatDate, levelLabel, usePageTitle } from "../lib/format";
-import { fillerNote, paceNote } from "../lib/presence";
+import { fillerNote, formatPresenceMoment, paceNote, questionVisionNotes } from "../lib/presence";
 
 function ListCard({ title, items }: { title: string; items: string[] }) {
   return (
@@ -25,10 +25,17 @@ function ListCard({ title, items }: { title: string; items: string[] }) {
 
 const VIDEO_LOAD_ERROR = "Couldn’t load the video for this answer.";
 
+type RecordingSeek = { seconds: number };
+
 /** Loads an answer's video only when its row is opened. */
-function AnswerVideo({ interviewId, questionId }: { interviewId: number; questionId: number }) {
+function AnswerVideo({ interviewId, questionId, seek }: {
+  interviewId: number;
+  questionId: number;
+  seek: RecordingSeek | null;
+}) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     let objectUrl: string | null = null;
@@ -58,11 +65,31 @@ function AnswerVideo({ interviewId, questionId }: { interviewId: number; questio
     };
   }, [interviewId, questionId]);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !seek) return;
+
+    function playMoment(player: HTMLVideoElement, { seconds }: RecordingSeek) {
+      player.currentTime = Math.min(seconds, player.duration);
+      // Native controls are available if the browser blocks automatic playback.
+      void player.play().catch(() => {});
+    }
+
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      playMoment(video, seek);
+      return;
+    }
+    const onMetadata = () => playMoment(video, seek);
+    video.addEventListener("loadedmetadata", onMetadata, { once: true });
+    return () => video.removeEventListener("loadedmetadata", onMetadata);
+  }, [url, seek]);
+
   if (error) return <p className="mb-5 text-[14px] text-muted">{error}</p>;
   return (
     <div className="mb-5 aspect-[4/3] w-full max-w-[480px] overflow-hidden rounded-2xl border border-line bg-panel">
       {url ? (
         <video
+          ref={videoRef}
           src={url}
           controls
           playsInline
@@ -80,14 +107,43 @@ function AnswerVideo({ interviewId, questionId }: { interviewId: number; questio
   );
 }
 
-function PresenceNotes({ delivery }: { delivery: DeliverySummary }) {
-  const pace = paceNote(delivery);
+function PresenceNotes({ delivery, vision, onSeek, recordingId }: {
+  delivery: DeliverySummary | null | undefined;
+  vision: PresenceVisionIn | null | undefined;
+  onSeek: ((seconds: number) => void) | undefined;
+  recordingId: string;
+}) {
+  const pace = delivery && paceNote(delivery);
+  const visual = questionVisionNotes(vision);
+  const moments = visual?.moments ?? [];
+  if (!delivery && !visual?.notes.length && !moments.length) return null;
+
   return (
     <section className="mb-5 rounded-2xl border border-line bg-panel px-4 py-3">
-      <h3 className="mb-1 text-[13px] font-semibold">Presence</h3>
+      <h3 className="mb-1 text-[13px] font-semibold">Presence · Rough coaching notes</h3>
       <ul className="space-y-1 text-[14px] leading-relaxed text-muted">
         {pace && <li>{pace}</li>}
-        <li>{fillerNote(delivery)}</li>
+        {delivery && <li>{fillerNote(delivery)}</li>}
+        {visual?.notes.map((note) => <li key={note}>{note}</li>)}
+        {moments.map((moment, index) => {
+          const { label, time } = formatPresenceMoment(moment);
+          return (
+            <li key={`${moment.kind}-${moment.t}-${index}`}>
+              {label} around{" "}
+              {onSeek ? (
+                <button
+                  type="button"
+                  aria-label={`Play recording at ${time} · ${label}`}
+                  aria-controls={recordingId}
+                  className="rounded-sm text-fg underline underline-offset-2 focus-visible:outline-2"
+                  onClick={() => onSeek(moment.t)}
+                >
+                  {time}
+                </button>
+              ) : time}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -102,6 +158,7 @@ function AnswerRow({
   hasRecording,
   grade,
   delivery,
+  vision,
   followUps,
 }: {
   interviewId: number;
@@ -112,15 +169,38 @@ function AnswerRow({
   hasRecording: boolean;
   grade: QuestionGrade | undefined;
   delivery: DeliverySummary | null | undefined;
+  vision: PresenceVisionIn | null | undefined;
   followUps: FollowUp[];
 }) {
   const [open, setOpen] = useState(false);
+  const [recordingOpen, setRecordingOpen] = useState(false);
+  const [seek, setSeek] = useState<RecordingSeek | null>(null);
   const id = `answer-${order}`;
+  const recordingId = `${id}-recording`;
+
+  function toggleAnswer() {
+    if (open) {
+      setRecordingOpen(false);
+      setSeek(null);
+    }
+    setOpen(!open);
+  }
+
+  function toggleRecording() {
+    setSeek(null);
+    setRecordingOpen(!recordingOpen);
+  }
+
+  function seekRecording(seconds: number) {
+    setSeek({ seconds });
+    setRecordingOpen(true);
+  }
+
   return (
     <li className="border-t border-line">
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggleAnswer}
         aria-expanded={open}
         aria-controls={id}
         className="flex w-full items-center gap-4 py-6 text-left"
@@ -143,14 +223,36 @@ function AnswerRow({
       </button>
       {open && (
         <div id={id} className="rise pb-6 pl-8 pr-8">
-          {hasRecording && <AnswerVideo interviewId={interviewId} questionId={questionId} />}
           {grade && (
             <div className="mb-5">
               <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">Why {grade.score}</p>
               <p className="text-[15px] leading-relaxed text-fg/90">{grade.comment}</p>
             </div>
           )}
-          {delivery && <PresenceNotes delivery={delivery} />}
+          <PresenceNotes
+            delivery={delivery}
+            vision={vision}
+            onSeek={hasRecording ? seekRecording : undefined}
+            recordingId={recordingId}
+          />
+          {hasRecording && (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="mb-3"
+                aria-expanded={recordingOpen}
+                aria-controls={recordingId}
+                onClick={toggleRecording}
+              >
+                {recordingOpen ? "Hide recording" : "Watch recording"}
+              </Button>
+              <div id={recordingId} hidden={!recordingOpen}>
+                {recordingOpen && <AnswerVideo interviewId={interviewId} questionId={questionId} seek={seek} />}
+              </div>
+            </>
+          )}
           <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">Your answer</p>
           <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-fg/85">{answer ?? "No answer saved."}</p>
           {followUps.map((f) => (
@@ -290,6 +392,7 @@ export default function Feedback() {
                 hasRecording={q.has_recording}
                 grade={report?.question_grades?.find((g) => g.question_number === q.question_order)}
                 delivery={q.presence?.delivery}
+                vision={q.presence?.vision}
                 followUps={q.follow_ups ?? []}
               />
             ))}

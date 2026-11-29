@@ -1,4 +1,5 @@
-import type { DeliverySummary } from "./api";
+import type { DeliverySummary, PresenceVisionIn } from "./api";
+import { FACE_VISIBLE_MIN, MIN_HEAD_MOVES_FOR_NOTE } from "../voice/presenceConstants";
 
 // Below this pace, the answer is on the slow side.
 const TOUCH_SLOW_WPM = 110;
@@ -46,3 +47,38 @@ export function fillerNote({ filler_total, filler_per_minute, seconds, top_fille
   const majority = fillers[top_filler] > filler_total * FILLER_MAJORITY;
   return `${countNote} ${majority ? "Most were" : "Most common:"} “${top_filler}”.`;
 }
+
+export function eyeContactNote({ eye_contact_ratio }: PresenceVisionIn): string | null {
+  if (eye_contact_ratio === null) return null;
+  return `Eye contact: you faced the camera about ${Math.round(eye_contact_ratio * 100)}% of the time we could estimate your gaze.`;
+}
+
+export function postureNote({ baseline_ok, slouch_ratio }: PresenceVisionIn): string | null {
+  if (!baseline_ok || slouch_ratio === null) return null;
+  if (slouch_ratio === 0) return "Posture: steady when measured.";
+  return `Posture: you dipped below your starting position about ${Math.round(slouch_ratio * 100)}% of the time we could measure your posture.`;
+}
+
+export function headMovementNote({ head_movement_events }: PresenceVisionIn): string | null {
+  if (head_movement_events < MIN_HEAD_MOVES_FOR_NOTE) return null;
+  return `Head movement: your head changed position about ${head_movement_events} times.`;
+}
+
+export function formatPresenceMoment({ t, kind }: PresenceVisionIn["moments"][number]) {
+  const seconds = Math.floor(t);
+  return {
+    time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+    label: kind === "look_away" ? "Looked away" : "Posture dipped",
+  };
+}
+
+export function questionVisionNotes(vision: PresenceVisionIn | null | undefined) {
+  if (!vision || vision.face_visible_ratio < FACE_VISIBLE_MIN) return null;
+  const notes = [eyeContactNote(vision), postureNote(vision), headMovementNote(vision)]
+    .filter((note) => note !== null);
+  const moments = vision.moments.filter(({ kind }) => kind === "look_away"
+    ? vision.eye_contact_ratio !== null
+    : vision.baseline_ok && vision.slouch_ratio !== null);
+  return { notes, moments };
+}
+
