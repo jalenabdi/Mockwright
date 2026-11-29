@@ -36,6 +36,8 @@ export const SLOUCH_DISTANCE_DROP = 0.2;
 // Count a head movement once a 12° change holds for at least 400 ms.
 export const HEAD_MOVE_DEGREES = 12;
 export const HEAD_MOVE_DEBOUNCE_SECONDS = 0.4;
+// Mention head movement after at least five sustained changes in an answer.
+export const MIN_HEAD_MOVES_FOR_NOTE = 5;
 // Tolerate half a sampling interval of scheduling jitter across adjacent readings.
 export const SAMPLE_GAP_TOLERANCE = 0.5;
 // Keep the five longest continuous look-away or slouch moments of at least two seconds.

@@ -1,4 +1,5 @@
 import type { DeliverySummary, PresenceVisionIn, QuestionWithAnswer } from "./api";
+import { MIN_HEAD_MOVES_FOR_NOTE } from "../voice/presenceConstants";
 
 // Below this pace, the answer is on the slow side.
 const TOUCH_SLOW_WPM = 110;
@@ -51,6 +52,11 @@ export function postureNote({ baseline_ok, slouch_ratio }: PresenceVisionIn): st
   if (!baseline_ok || slouch_ratio === null) return null;
   if (slouch_ratio === 0) return "Posture: steady when measured.";
   return `Posture: you dipped below your starting position about ${Math.round(slouch_ratio * 100)}% of the time we could measure your posture.`;
+}
+
+export function headMovementNote({ head_movement_events }: PresenceVisionIn): string | null {
+  if (head_movement_events < MIN_HEAD_MOVES_FOR_NOTE) return null;
+  return `Head movement: your head changed position about ${head_movement_events} times.`;
 }
 
 export function presenceSummary(questions: readonly QuestionWithAnswer[]): string | null {
