@@ -1,17 +1,18 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
 
 import "./index.css";
 import { LinkButton } from "./components/ui";
-import { AuthProvider, RequireAuth } from "./lib/auth";
+import { AuthProvider, FullPageSpinner, RequireAuth } from "./lib/auth";
 import { usePageTitle } from "./lib/format";
 import { LogIn, SignUp } from "./pages/Auth";
 import Feedback from "./pages/Feedback";
 import History from "./pages/History";
-import Interview from "./pages/Interview";
 import Landing from "./pages/Landing";
-import NewInterview from "./pages/NewInterview";
+
+const Interview = lazy(() => import("./pages/Interview"));
+const NewInterview = lazy(() => import("./pages/NewInterview"));
 
 function Root() {
   return (
@@ -32,7 +33,9 @@ function NotFound() {
   );
 }
 
-const protect = (element: React.ReactNode) => <RequireAuth>{element}</RequireAuth>;
+const protect = (element: React.ReactNode) => (
+  <RequireAuth><Suspense fallback={<FullPageSpinner />}>{element}</Suspense></RequireAuth>
+);
 
 const router = createBrowserRouter([
   {
