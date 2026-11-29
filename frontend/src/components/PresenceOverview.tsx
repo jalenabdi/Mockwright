@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { Icon } from "./ui";
 import type { QuestionWithAnswer } from "../lib/api";
 import { interviewOverview } from "../lib/presenceOverview";
 
@@ -93,6 +94,19 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
           ))}
         </tbody>
       </table>
+      <details className="group mt-4 text-sm text-muted">
+        <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-sm hover:text-fg [&::-webkit-details-marker]:hidden">
+          <Icon.Chevron className="size-3.5 group-open:rotate-90" aria-hidden="true" />
+          What is this?
+        </summary>
+        <p className="mt-2 leading-relaxed">
+          These rough coaching notes are generated automatically and don’t affect your score.
+          Video never leaves your device for this analysis.
+        </p>
+        <p className="mt-1 leading-relaxed">
+          Glasses, low light, and some skin tones or disabilities can make the vision notes less accurate.
+        </p>
+      </details>
     </section>
   );
 }

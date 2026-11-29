@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 
 import { AppHeader } from "../components/AppHeader";
+import { PresenceOverview } from "../components/PresenceOverview";
 import { ScoreCard } from "../components/ScoreCard";
 import { Button, Icon, LinkButton, Spinner } from "../components/ui";
 import { api, ApiError, type DeliverySummary, type FeedbackReport, type FollowUp, type InterviewDetail, type QuestionGrade } from "../lib/api";
 import { FullPageSpinner } from "../lib/auth";
 import { formatDate, levelLabel, usePageTitle } from "../lib/format";
-import { fillerNote, paceNote, presenceSummary } from "../lib/presence";
+import { fillerNote, paceNote } from "../lib/presence";
 
 function ListCard({ title, items }: { title: string; items: string[] }) {
   return (
@@ -228,8 +229,6 @@ export default function Feedback() {
   if (!interview) return <FullPageSpinner label="Loading feedback" />;
 
   const meta = `${interview.target_role} · ${levelLabel(interview.experience_level)} · ${formatDate(interview.created_at)}`;
-  const hasDelivery = interview.questions.some((question) => question.presence?.delivery);
-  const summary = presenceSummary(interview.questions);
 
   return (
     <div className="min-h-dvh">
@@ -240,19 +239,7 @@ export default function Feedback() {
           <p className="mt-3 text-[17px] text-muted">{meta}</p>
         </header>
 
-        {hasDelivery && (
-          <section className="card mt-6 px-5 py-4" aria-labelledby="presence-heading">
-            <h2 id="presence-heading" className="text-[15px] font-semibold">Presence</h2>
-            {summary && <p className="mt-1 text-[14px] text-muted">{summary}</p>}
-            <details className="mt-2 text-[13px] text-muted">
-              <summary className="w-fit cursor-pointer hover:text-fg">What is this?</summary>
-              <p className="mt-2 leading-relaxed">
-                These are rough coaching notes generated automatically. They don’t affect your score.
-                Video never leaves your device for this analysis.
-              </p>
-            </details>
-          </section>
-        )}
+        <PresenceOverview questions={interview.questions} />
 
         {interview.status !== "completed" ? (
           <section className="card mt-10 flex flex-col items-start gap-5 p-8">
