@@ -15,16 +15,19 @@ const FILLER_MAJORITY = 0.5;
 // Comparing filler counts requires delivery data from at least two questions.
 const MIN_QUESTIONS_FOR_SUMMARY = 2;
 
-export function paceNote({ words, seconds, wpm }: DeliverySummary): string | null {
-  if (words <= 0 || seconds <= 0) return null;
+export function paceBand(wpm: number): string {
   const rounded = Math.round(wpm);
-  const band =
-    rounded < TOUCH_SLOW_WPM ? "on the slow side"
+  return rounded < TOUCH_SLOW_WPM ? "on the slow side"
       : rounded < EASY_MIN_WPM ? "a touch slow"
         : rounded <= EASY_MAX_WPM ? "easy to follow"
           : rounded <= TOUCH_FAST_MAX_WPM ? "a touch fast"
             : "fast";
-  const note = `Pace: ~${rounded} wpm, ${band}.`;
+}
+
+export function paceNote({ words, seconds, wpm }: DeliverySummary): string | null {
+  if (words <= 0 || seconds <= 0) return null;
+  const rounded = Math.round(wpm);
+  const note = `Pace: ~${rounded} wpm, ${paceBand(wpm)}.`;
   return rounded >= EASY_MIN_WPM && rounded <= EASY_MAX_WPM
     ? note
     : `${note} ${EASY_MIN_WPM}–${EASY_MAX_WPM} is easy to follow.`;
