@@ -4,10 +4,10 @@ import { useParams } from "react-router";
 import { AppHeader } from "../components/AppHeader";
 import { ScoreCard } from "../components/ScoreCard";
 import { Button, Icon, LinkButton, Spinner } from "../components/ui";
-import { api, ApiError, type DeliverySummary, type FeedbackReport, type FollowUp, type InterviewDetail, type QuestionGrade } from "../lib/api";
+import { api, ApiError, type DeliverySummary, type FeedbackReport, type FollowUp, type InterviewDetail, type PresenceVisionIn, type QuestionGrade } from "../lib/api";
 import { FullPageSpinner } from "../lib/auth";
 import { formatDate, levelLabel, usePageTitle } from "../lib/format";
-import { fillerNote, paceNote, presenceSummary } from "../lib/presence";
+import { fillerNote, formatPresenceMoment, paceNote, presenceSummary, questionVisionNotes } from "../lib/presence";
 
 function ListCard({ title, items }: { title: string; items: string[] }) {
   return (
@@ -106,14 +106,43 @@ function AnswerVideo({ interviewId, questionId, seek }: {
   );
 }
 
-function PresenceNotes({ delivery }: { delivery: DeliverySummary }) {
-  const pace = paceNote(delivery);
+function PresenceNotes({ delivery, vision, onSeek, recordingId }: {
+  delivery: DeliverySummary | null | undefined;
+  vision: PresenceVisionIn | null | undefined;
+  onSeek: ((seconds: number) => void) | undefined;
+  recordingId: string;
+}) {
+  const pace = delivery && paceNote(delivery);
+  const visual = questionVisionNotes(vision);
+  const moments = visual?.moments ?? [];
+  if (!delivery && !visual?.notes.length && !moments.length) return null;
+
   return (
     <section className="mb-5 rounded-2xl border border-line bg-panel px-4 py-3">
-      <h3 className="mb-1 text-[13px] font-semibold">Presence</h3>
+      <h3 className="mb-1 text-[13px] font-semibold">Presence · Rough coaching notes</h3>
       <ul className="space-y-1 text-[14px] leading-relaxed text-muted">
         {pace && <li>{pace}</li>}
-        <li>{fillerNote(delivery)}</li>
+        {delivery && <li>{fillerNote(delivery)}</li>}
+        {visual?.notes.map((note) => <li key={note}>{note}</li>)}
+        {moments.map((moment, index) => {
+          const { label, time } = formatPresenceMoment(moment);
+          return (
+            <li key={`${moment.kind}-${moment.t}-${index}`}>
+              {label} around{" "}
+              {onSeek ? (
+                <button
+                  type="button"
+                  aria-label={`Play recording at ${time} · ${label}`}
+                  aria-controls={recordingId}
+                  className="rounded-sm text-fg underline underline-offset-2 focus-visible:outline-2"
+                  onClick={() => onSeek(moment.t)}
+                >
+                  {time}
+                </button>
+              ) : time}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -128,6 +157,7 @@ function AnswerRow({
   hasRecording,
   grade,
   delivery,
+  vision,
   followUps,
 }: {
   interviewId: number;
@@ -138,6 +168,7 @@ function AnswerRow({
   hasRecording: boolean;
   grade: QuestionGrade | undefined;
   delivery: DeliverySummary | null | undefined;
+  vision: PresenceVisionIn | null | undefined;
   followUps: FollowUp[];
 }) {
   const [open, setOpen] = useState(false);
@@ -157,6 +188,11 @@ function AnswerRow({
   function toggleRecording() {
     setSeek(null);
     setRecordingOpen(!recordingOpen);
+  }
+
+  function seekRecording(seconds: number) {
+    setSeek({ seconds });
+    setRecordingOpen(true);
   }
 
   return (
@@ -192,7 +228,12 @@ function AnswerRow({
               <p className="text-[15px] leading-relaxed text-fg/90">{grade.comment}</p>
             </div>
           )}
-          {delivery && <PresenceNotes delivery={delivery} />}
+          <PresenceNotes
+            delivery={delivery}
+            vision={vision}
+            onSeek={hasRecording ? seekRecording : undefined}
+            recordingId={recordingId}
+          />
           {hasRecording && (
             <>
               <Button
@@ -364,6 +405,7 @@ export default function Feedback() {
                 hasRecording={q.has_recording}
                 grade={report?.question_grades?.find((g) => g.question_number === q.question_order)}
                 delivery={q.presence?.delivery}
+                vision={q.presence?.vision}
                 followUps={q.follow_ups ?? []}
               />
             ))}
