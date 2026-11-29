@@ -1,5 +1,5 @@
 import type { DeliverySummary, PresenceVisionIn, QuestionWithAnswer } from "./api";
-import { FACE_VISIBLE_MIN } from "../voice/presenceConstants";
+import { FACE_VISIBLE_MIN, STEADY_SLOUCH_RATIO_MAX } from "../voice/presenceConstants";
 import { FILLER_BREAKDOWN_LIMIT, MIN_QUESTIONS_FOR_SUMMARY, paceBand } from "./presence";
 
 interface MeasuredDelivery {
@@ -31,6 +31,13 @@ export interface PresenceOverview {
     ratio: number;
     steadiest: string;
     lookAway: string;
+  } | null;
+  posture: {
+    ratio: number;
+    headMovements: number;
+    headMovementsPerMinute: number;
+    steadyQuestions: number;
+    measuredQuestions: number;
   } | null;
 }
 
@@ -127,6 +134,27 @@ function eligibleVision(vision: PresenceVisionIn | null | undefined): vision is 
   return !!vision && vision.sampled_seconds > 0 && vision.face_visible_ratio >= FACE_VISIBLE_MIN;
 }
 
+function postureRatio(vision: PresenceVisionIn): number | null {
+  return vision.baseline_ok ? vision.slouch_ratio : null;
+}
+
+function postureOverview(measured: MeasuredVision[]): PresenceOverview["posture"] {
+  const samples = measured.flatMap(({ vision }) => {
+    const ratio = postureRatio(vision);
+    return ratio === null ? [] : [{ ratio, seconds: vision.sampled_seconds, moves: vision.head_movement_events }];
+  });
+  if (!samples.length) return null;
+  const seconds = samples.reduce((sum, sample) => sum + sample.seconds, 0);
+  const headMovements = samples.reduce((sum, sample) => sum + sample.moves, 0);
+  return {
+    ratio: samples.reduce((sum, sample) => sum + sample.ratio * sample.seconds, 0) / seconds,
+    headMovements,
+    headMovementsPerMinute: (headMovements * 60) / seconds,
+    steadyQuestions: samples.filter(({ ratio }) => ratio < STEADY_SLOUCH_RATIO_MAX).length,
+    measuredQuestions: samples.length,
+  };
+}
+
 export function interviewOverview(questions: readonly QuestionWithAnswer[]): PresenceOverview | null {
   const measured = questions.flatMap(({ question_order, presence }) =>
     presence?.delivery ? [{ order: question_order, delivery: presence.delivery }] : [],
@@ -135,7 +163,8 @@ export function interviewOverview(questions: readonly QuestionWithAnswer[]): Pre
     eligibleVision(presence?.vision) ? [{ order: question_order, vision: presence.vision }] : [],
   );
   const eyeContact = eyeContactOverview(vision);
-  if (!measured.length && !eyeContact) return null;
+  const posture = postureOverview(vision);
+  if (!measured.length && !eyeContact && !posture) return null;
   const seconds = measured.reduce((sum, { delivery }) => sum + delivery.seconds, 0);
-  return { pace: paceOverview(measured, seconds), fillers: fillerOverview(measured, seconds), eyeContact };
+  return { pace: paceOverview(measured, seconds), fillers: fillerOverview(measured, seconds), eyeContact, posture };
 }

@@ -33,6 +33,8 @@ export const FACE_VISIBLE_MIN = 0.6;
 // A slouch lowers the shoulders by 4% of frame height or shortens the head-to-shoulder distance by 20%.
 export const SLOUCH_SHOULDER_DROP = 0.04;
 export const SLOUCH_DISTANCE_DROP = 0.2;
+// Call posture steady when leaning is detected in under 20% of sampled posture time.
+export const STEADY_SLOUCH_RATIO_MAX = 0.2;
 // Count a head movement once a 12° change holds for at least 400 ms.
 export const HEAD_MOVE_DEGREES = 12;
 export const HEAD_MOVE_DEBOUNCE_SECONDS = 0.4;
