@@ -12,6 +12,15 @@ interface MeasuredVision {
   vision: PresenceVisionIn;
 }
 
+interface QuestionRow {
+  id: number;
+  order: number;
+  wpm: number | null;
+  fillers: number | null;
+  eyeContact: number | null;
+  posture: "steady" | "leaned in or back" | null;
+}
+
 export interface PresenceOverview {
   pace: {
     wpm: number;
@@ -39,6 +48,7 @@ export interface PresenceOverview {
     steadyQuestions: number;
     measuredQuestions: number;
   } | null;
+  rows: QuestionRow[];
 }
 
 const questionList = new Intl.ListFormat("en", { type: "conjunction" });
@@ -155,6 +165,20 @@ function postureOverview(measured: MeasuredVision[]): PresenceOverview["posture"
   };
 }
 
+function questionRow({ id, question_order, presence }: QuestionWithAnswer): QuestionRow {
+  const delivery = presence?.delivery;
+  const vision = eligibleVision(presence?.vision) ? presence.vision : null;
+  const slouch = vision ? postureRatio(vision) : null;
+  return {
+    id,
+    order: question_order,
+    wpm: delivery && delivery.words > 0 && delivery.seconds > 0 ? delivery.wpm : null,
+    fillers: delivery?.filler_total ?? null,
+    eyeContact: vision?.eye_contact_ratio ?? null,
+    posture: slouch === null ? null : slouch < STEADY_SLOUCH_RATIO_MAX ? "steady" : "leaned in or back",
+  };
+}
+
 export function interviewOverview(questions: readonly QuestionWithAnswer[]): PresenceOverview | null {
   const measured = questions.flatMap(({ question_order, presence }) =>
     presence?.delivery ? [{ order: question_order, delivery: presence.delivery }] : [],
@@ -166,5 +190,11 @@ export function interviewOverview(questions: readonly QuestionWithAnswer[]): Pre
   const posture = postureOverview(vision);
   if (!measured.length && !eyeContact && !posture) return null;
   const seconds = measured.reduce((sum, { delivery }) => sum + delivery.seconds, 0);
-  return { pace: paceOverview(measured, seconds), fillers: fillerOverview(measured, seconds), eyeContact, posture };
+  return {
+    pace: paceOverview(measured, seconds),
+    fillers: fillerOverview(measured, seconds),
+    eyeContact,
+    posture,
+    rows: questions.map(questionRow),
+  };
 }
