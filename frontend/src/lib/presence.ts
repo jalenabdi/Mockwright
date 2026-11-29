@@ -59,6 +59,14 @@ export function headMovementNote({ head_movement_events }: PresenceVisionIn): st
   return `Head movement: your head changed position about ${head_movement_events} times.`;
 }
 
+export function formatPresenceMoment({ t, kind }: PresenceVisionIn["moments"][number]) {
+  const seconds = Math.floor(t);
+  return {
+    time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+    label: kind === "look_away" ? "Looked away" : "Posture dipped",
+  };
+}
+
 export function presenceSummary(questions: readonly QuestionWithAnswer[]): string | null {
   const measured = questions.flatMap(({ question_order, presence }) =>
     presence?.delivery ? [{ order: question_order, count: presence.delivery.filler_total }] : [],
