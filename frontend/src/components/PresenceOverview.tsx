@@ -19,10 +19,14 @@ function rateLabel(rate: number): string {
   return rate > 0 && rateFormat.format(rate) === "0" ? "Less than 0.1" : rateFormat.format(rate);
 }
 
+function percent(ratio: number): string {
+  return `${Math.round(ratio * 100)}%`;
+}
+
 export function PresenceOverview({ questions }: { questions: readonly QuestionWithAnswer[] }) {
   const overview = interviewOverview(questions);
   if (!overview) return null;
-  const { pace, fillers } = overview;
+  const { pace, fillers, eyeContact, posture } = overview;
 
   return (
     <section className="card mt-6 p-4 sm:p-6" aria-labelledby="presence-heading">
@@ -49,6 +53,20 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
               </ul>
             )}
             {fillers.comparison && <p>{fillers.comparison}</p>}
+          </MetricTile>
+        )}
+        {eyeContact && (
+          <MetricTile title="Eye contact" value={percent(eyeContact.ratio)}>
+            <p>Estimated camera-facing time</p>
+            <p>{eyeContact.steadiest}</p>
+            <p>{eyeContact.lookAway}</p>
+          </MetricTile>
+        )}
+        {posture && (
+          <MetricTile title="Posture" value={`${percent(posture.ratio)} leaning`}>
+            <p>Compared with how you sat at the start.</p>
+            <p>Steady on {posture.steadyQuestions} of {posture.measuredQuestions} measured questions.</p>
+            <p>{posture.headMovements} head movements ({rateLabel(posture.headMovementsPerMinute)} per minute)</p>
           </MetricTile>
         )}
       </div>
