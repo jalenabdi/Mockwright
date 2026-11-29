@@ -63,6 +63,7 @@ The app is built with a **React + Vite frontend on Cloudflare Workers**, a **Fas
   - Communication
 - Return strengths and areas for improvement
 - Recommend one clear next step
+- Show rough Presence coaching notes for spoken answers, including pace and filler words. With the camera and Presence coaching on, feedback can also include eye contact, posture, and head movement, with timestamps that jump to moments in each recording.
 
 ### Interview History
 
