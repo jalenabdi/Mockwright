@@ -13,7 +13,9 @@ const FILLER_RATE_MIN = 1;
 // "Most" means the top filler accounts for more than half of the observed fillers.
 const FILLER_MAJORITY = 0.5;
 // Comparing filler counts requires delivery data from at least two questions.
-const MIN_QUESTIONS_FOR_SUMMARY = 2;
+export const MIN_QUESTIONS_FOR_SUMMARY = 2;
+// Show the five most frequent filler terms in the interview overview.
+export const FILLER_BREAKDOWN_LIMIT = 5;
 
 export function paceBand(wpm: number): string {
   const rounded = Math.round(wpm);

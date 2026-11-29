@@ -1,5 +1,5 @@
 import type { DeliverySummary, QuestionWithAnswer } from "./api";
-import { paceBand } from "./presence";
+import { FILLER_BREAKDOWN_LIMIT, MIN_QUESTIONS_FOR_SUMMARY, paceBand } from "./presence";
 
 interface MeasuredDelivery {
   order: number;
@@ -15,6 +15,18 @@ export interface PresenceOverview {
     range: string | null;
     timingNote: string | null;
   } | null;
+  fillers: {
+    total: number;
+    perMinute: number | null;
+    breakdown: { term: string; count: number }[];
+    comparison: string | null;
+  } | null;
+}
+
+const questionList = new Intl.ListFormat("en", { type: "conjunction" });
+
+function questionsLabel(orders: number[]): string {
+  return questionList.format(orders.map((order) => `Q${order}`));
 }
 
 function formatDuration(seconds: number): string {
@@ -50,11 +62,40 @@ function paceOverview(measured: MeasuredDelivery[], seconds: number): PresenceOv
   };
 }
 
+function fillerOverview(measured: MeasuredDelivery[], seconds: number): PresenceOverview["fillers"] {
+  if (!measured.length) return null;
+  const counts = new Map<string, number>();
+  const byQuestion = measured.map(({ order, delivery }) => {
+    for (const [term, count] of Object.entries(delivery.fillers)) {
+      counts.set(term, (counts.get(term) ?? 0) + count);
+    }
+    return { order, count: delivery.filler_total };
+  });
+  const total = byQuestion.reduce((sum, { count }) => sum + count, 0);
+  const breakdown = [...counts]
+    .filter(([, count]) => count > 0)
+    .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b, "en"))
+    .slice(0, FILLER_BREAKDOWN_LIMIT)
+    .map(([term, count]) => ({ term, count }));
+  let comparison = null;
+  if (byQuestion.length >= MIN_QUESTIONS_FOR_SUMMARY) {
+    const most = Math.max(...byQuestion.map(({ count }) => count));
+    const fewest = Math.min(...byQuestion.map(({ count }) => count));
+    const labelsFor = (target: number) => questionsLabel(
+      byQuestion.filter(({ count }) => count === target).map(({ order }) => order),
+    );
+    comparison = most === fewest
+      ? `${labelsFor(most)} each had ${most} detected.`
+      : `${labelsFor(most)} had the most filler words (${most}). ${labelsFor(fewest)} had the fewest (${fewest}).`;
+  }
+  return { total, perMinute: seconds > 0 ? (total * 60) / seconds : null, breakdown, comparison };
+}
+
 export function interviewOverview(questions: readonly QuestionWithAnswer[]): PresenceOverview | null {
   const measured = questions.flatMap(({ question_order, presence }) =>
     presence?.delivery ? [{ order: question_order, delivery: presence.delivery }] : [],
   );
   if (!measured.length) return null;
   const seconds = measured.reduce((sum, { delivery }) => sum + delivery.seconds, 0);
-  return { pace: paceOverview(measured, seconds) };
+  return { pace: paceOverview(measured, seconds), fillers: fillerOverview(measured, seconds) };
 }
