@@ -1,9 +1,15 @@
-import type { DeliverySummary, QuestionWithAnswer } from "./api";
+import type { DeliverySummary, PresenceVisionIn, QuestionWithAnswer } from "./api";
+import { FACE_VISIBLE_MIN } from "../voice/presenceConstants";
 import { FILLER_BREAKDOWN_LIMIT, MIN_QUESTIONS_FOR_SUMMARY, paceBand } from "./presence";
 
 interface MeasuredDelivery {
   order: number;
   delivery: DeliverySummary;
+}
+
+interface MeasuredVision {
+  order: number;
+  vision: PresenceVisionIn;
 }
 
 export interface PresenceOverview {
@@ -20,6 +26,11 @@ export interface PresenceOverview {
     perMinute: number | null;
     breakdown: { term: string; count: number }[];
     comparison: string | null;
+  } | null;
+  eyeContact: {
+    ratio: number;
+    steadiest: string;
+    lookAway: string;
   } | null;
 }
 
@@ -91,11 +102,40 @@ function fillerOverview(measured: MeasuredDelivery[], seconds: number): Presence
   return { total, perMinute: seconds > 0 ? (total * 60) / seconds : null, breakdown, comparison };
 }
 
+function eyeContactOverview(measured: MeasuredVision[]): PresenceOverview["eyeContact"] {
+  const samples = measured.flatMap(({ order, vision }) => vision.eye_contact_ratio === null ? [] : [{
+    order,
+    ratio: vision.eye_contact_ratio,
+    seconds: vision.sampled_seconds,
+    lookAways: vision.moments.filter(({ kind }) => kind === "look_away").length,
+  }]);
+  if (!samples.length) return null;
+  const seconds = samples.reduce((sum, sample) => sum + sample.seconds, 0);
+  const ratio = samples.reduce((sum, sample) => sum + sample.ratio * sample.seconds, 0) / seconds;
+  const highest = Math.max(...samples.map((sample) => sample.ratio));
+  const steadiest = questionsLabel(samples.filter((sample) => sample.ratio === highest).map(({ order }) => order));
+  const most = Math.max(...samples.map((sample) => sample.lookAways));
+  const lookAway = questionsLabel(samples.filter((sample) => sample.lookAways === most).map(({ order }) => order));
+  return {
+    ratio,
+    steadiest: `Eye contact was steadiest on ${steadiest}.`,
+    lookAway: most ? `${lookAway} had the most look-away moments (${most}).` : "No look-away moments were detected.",
+  };
+}
+
+function eligibleVision(vision: PresenceVisionIn | null | undefined): vision is PresenceVisionIn {
+  return !!vision && vision.sampled_seconds > 0 && vision.face_visible_ratio >= FACE_VISIBLE_MIN;
+}
+
 export function interviewOverview(questions: readonly QuestionWithAnswer[]): PresenceOverview | null {
   const measured = questions.flatMap(({ question_order, presence }) =>
     presence?.delivery ? [{ order: question_order, delivery: presence.delivery }] : [],
   );
-  if (!measured.length) return null;
+  const vision = questions.flatMap(({ question_order, presence }) =>
+    eligibleVision(presence?.vision) ? [{ order: question_order, vision: presence.vision }] : [],
+  );
+  const eyeContact = eyeContactOverview(vision);
+  if (!measured.length && !eyeContact) return null;
   const seconds = measured.reduce((sum, { delivery }) => sum + delivery.seconds, 0);
-  return { pace: paceOverview(measured, seconds), fillers: fillerOverview(measured, seconds) };
+  return { pace: paceOverview(measured, seconds), fillers: fillerOverview(measured, seconds), eyeContact };
 }
