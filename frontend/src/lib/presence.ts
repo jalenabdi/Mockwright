@@ -47,6 +47,12 @@ export function eyeContactNote({ eye_contact_ratio }: PresenceVisionIn): string 
   return `Eye contact: you faced the camera about ${Math.round(eye_contact_ratio * 100)}% of the time we could estimate your gaze.`;
 }
 
+export function postureNote({ baseline_ok, slouch_ratio }: PresenceVisionIn): string | null {
+  if (!baseline_ok || slouch_ratio === null) return null;
+  if (slouch_ratio === 0) return "Posture: steady when measured.";
+  return `Posture: you dipped below your starting position about ${Math.round(slouch_ratio * 100)}% of the time we could measure your posture.`;
+}
+
 export function presenceSummary(questions: readonly QuestionWithAnswer[]): string | null {
   const measured = questions.flatMap(({ question_order, presence }) =>
     presence?.delivery ? [{ order: question_order, count: presence.delivery.filler_total }] : [],
