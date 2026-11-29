@@ -1,4 +1,4 @@
-import type { DeliverySummary, QuestionWithAnswer } from "./api";
+import type { DeliverySummary, PresenceVisionIn, QuestionWithAnswer } from "./api";
 
 // Below this pace, the answer is on the slow side.
 const TOUCH_SLOW_WPM = 110;
@@ -40,6 +40,11 @@ export function fillerNote({ filler_total, filler_per_minute, seconds, top_fille
   if (!top_filler || filler_total === 1) return countNote;
   const majority = fillers[top_filler] > filler_total * FILLER_MAJORITY;
   return `${countNote} ${majority ? "Most were" : "Most common:"} “${top_filler}”.`;
+}
+
+export function eyeContactNote({ eye_contact_ratio }: PresenceVisionIn): string | null {
+  if (eye_contact_ratio === null) return null;
+  return `Eye contact: you faced the camera about ${Math.round(eye_contact_ratio * 100)}% of the time we could estimate your gaze.`;
 }
 
 export function presenceSummary(questions: readonly QuestionWithAnswer[]): string | null {
