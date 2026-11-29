@@ -1,4 +1,4 @@
-import type { DeliverySummary, QuestionWithAnswer } from "./api";
+import type { DeliverySummary } from "./api";
 
 // Below this pace, the answer is on the slow side.
 const TOUCH_SLOW_WPM = 110;
@@ -45,19 +45,4 @@ export function fillerNote({ filler_total, filler_per_minute, seconds, top_fille
   if (!top_filler || filler_total === 1) return countNote;
   const majority = fillers[top_filler] > filler_total * FILLER_MAJORITY;
   return `${countNote} ${majority ? "Most were" : "Most common:"} “${top_filler}”.`;
-}
-
-export function presenceSummary(questions: readonly QuestionWithAnswer[]): string | null {
-  const measured = questions.flatMap(({ question_order, presence }) =>
-    presence?.delivery ? [{ order: question_order, count: presence.delivery.filler_total }] : [],
-  );
-  if (measured.length < MIN_QUESTIONS_FOR_SUMMARY) return null;
-
-  const most = Math.max(...measured.map(({ count }) => count));
-  if (most === 0) return "No filler words were detected across your measured answers.";
-  const leaders = measured.filter(({ count }) => count === most).map(({ order }) => `Q${order}`);
-  const labels = new Intl.ListFormat("en", { type: "conjunction" }).format(leaders);
-  return leaders.length === 1
-    ? `${labels} had the most filler words.`
-    : `${labels} tied for the most filler words.`;
 }
