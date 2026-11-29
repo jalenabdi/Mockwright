@@ -93,6 +93,7 @@ These features may be added only after the required MVP is complete:
 - **Build Tool:** Vite
 - **Routing:** React Router
 - **Styling:** Tailwind CSS 4
+- **Presence coaching:** MediaPipe Face Landmarker and Pose Landmarker run in the browser. The server receives measurements for the coaching notes. Optional answer recordings are uploaded separately.
 - **Browser APIs:** `getUserMedia`, Web Audio (PCM microphone streaming, and mixing the interviewer's voice into recordings), `MediaSource` (streamed question audio), `MediaRecorder` (webcam recording)
 - **Hosting:** Cloudflare Workers (static assets), built automatically by Cloudflare Workers Builds from `main`
 
