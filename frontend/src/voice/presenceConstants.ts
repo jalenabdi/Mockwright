@@ -28,7 +28,7 @@ export const POSE_MIN_VISIBILITY = 0.6;
 export const EYE_CONTACT_ANGLE_LIMIT = 15;
 // Larger directional eye-look blendshapes indicate a glance away.
 export const EYE_LOOK_LIMIT = 0.45;
-// Suppress eye-contact estimates if the face appears in under 60% of sampled time.
+// Suppress vision coaching if the face appears in under 60% of sampled time.
 export const FACE_VISIBLE_MIN = 0.6;
 // A slouch lowers the shoulders by 4% of frame height or shortens the head-to-shoulder distance by 20%.
 export const SLOUCH_SHOULDER_DROP = 0.04;

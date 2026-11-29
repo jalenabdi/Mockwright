@@ -1,5 +1,5 @@
 import type { DeliverySummary, PresenceVisionIn, QuestionWithAnswer } from "./api";
-import { MIN_HEAD_MOVES_FOR_NOTE } from "../voice/presenceConstants";
+import { FACE_VISIBLE_MIN, MIN_HEAD_MOVES_FOR_NOTE } from "../voice/presenceConstants";
 
 // Below this pace, the answer is on the slow side.
 const TOUCH_SLOW_WPM = 110;
@@ -65,6 +65,16 @@ export function formatPresenceMoment({ t, kind }: PresenceVisionIn["moments"][nu
     time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
     label: kind === "look_away" ? "Looked away" : "Posture dipped",
   };
+}
+
+export function questionVisionNotes(vision: PresenceVisionIn | null | undefined) {
+  if (!vision || vision.face_visible_ratio < FACE_VISIBLE_MIN) return null;
+  const notes = [eyeContactNote(vision), postureNote(vision), headMovementNote(vision)]
+    .filter((note) => note !== null);
+  const moments = vision.moments.filter(({ kind }) => kind === "look_away"
+    ? vision.eye_contact_ratio !== null
+    : vision.baseline_ok && vision.slouch_ratio !== null);
+  return { notes, moments };
 }
 
 export function presenceSummary(questions: readonly QuestionWithAnswer[]): string | null {
