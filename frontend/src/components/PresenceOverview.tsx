@@ -20,14 +20,10 @@ function rateLabel(rate: number): string {
   return rate > 0 && rateFormat.format(rate) === "0" ? "Less than 0.1" : rateFormat.format(rate);
 }
 
-function percent(ratio: number): string {
-  return `${Math.round(ratio * 100)}%`;
-}
-
 export function PresenceOverview({ questions }: { questions: readonly QuestionWithAnswer[] }) {
   const overview = interviewOverview(questions);
   if (!overview) return null;
-  const { pace, fillers, eyeContact, posture, rows } = overview;
+  const { pace, fillers, rows } = overview;
 
   return (
     <section className="card mt-6 p-4 sm:p-6" aria-labelledby="presence-heading">
@@ -56,20 +52,6 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
             {fillers.comparison && <p>{fillers.comparison}</p>}
           </MetricTile>
         )}
-        {eyeContact && (
-          <MetricTile title="Eye contact" value={percent(eyeContact.ratio)}>
-            <p>Estimated camera-facing time</p>
-            <p>{eyeContact.steadiest}</p>
-            <p>{eyeContact.lookAway}</p>
-          </MetricTile>
-        )}
-        {posture && (
-          <MetricTile title="Posture" value={`${percent(posture.ratio)} leaning`}>
-            <p>Compared with how you sat at the start.</p>
-            <p>Steady on {posture.steadyQuestions} of {posture.measuredQuestions} measured questions.</p>
-            <p>{posture.headMovements} head movements ({rateLabel(posture.headMovementsPerMinute)} per minute)</p>
-          </MetricTile>
-        )}
       </div>
       <table className="mt-5 w-full border-collapse text-left text-xs sm:text-sm">
         <caption className="pb-2 text-left text-sm font-semibold">By question</caption>
@@ -78,18 +60,14 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
             <th scope="col" className="py-2 pr-2 font-medium">Q#</th>
             <th scope="col" className="px-2 py-2 text-right font-medium">WPM</th>
             <th scope="col" className="px-2 py-2 text-right font-medium">Fillers</th>
-            <th scope="col" className="px-2 py-2 text-right font-medium">Eye contact</th>
-            <th scope="col" className="py-2 pl-2 font-medium">Posture</th>
           </tr>
         </thead>
         <tbody className="tabular-nums">
-          {rows.map(({ id, order, wpm, fillers, eyeContact, posture }) => (
+          {rows.map(({ id, order, wpm, fillers }) => (
             <tr key={id} className="border-b border-line">
               <th scope="row" className="py-2 pr-2 font-medium">Q{order}</th>
               <td className="px-2 py-2 text-right">{wpm === null ? "—" : Math.round(wpm)}</td>
               <td className="px-2 py-2 text-right">{fillers ?? "—"}</td>
-              <td className="px-2 py-2 text-right">{eyeContact === null ? "—" : percent(eyeContact)}</td>
-              <td className="py-2 pl-2">{posture ?? "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -101,10 +79,6 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
         </summary>
         <p className="mt-2 leading-relaxed">
           These rough coaching notes are generated automatically and don’t affect your score.
-          Video never leaves your device for this analysis.
-        </p>
-        <p className="mt-1 leading-relaxed">
-          Glasses, low light, and some skin tones or disabilities can make the vision notes less accurate.
         </p>
       </details>
     </section>
