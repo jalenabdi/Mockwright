@@ -45,6 +45,7 @@ class Settings:
     access_token_expire_minutes: int
     gemini_api_key: str
     gemini_model: str
+    gemini_feedback_model: str
     gemini_fallback_models: tuple[str, ...]
     deepgram_api_key: str
     deepgram_stt_model: str
@@ -77,6 +78,7 @@ def get_settings() -> Settings:
         access_token_expire_minutes=_int("ACCESS_TOKEN_EXPIRE_MINUTES", 1440),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite").strip(),
+        gemini_feedback_model=os.environ.get("GEMINI_FEEDBACK_MODEL", "gemini-3.5-flash").strip(),
         gemini_fallback_models=tuple(model for part in fallback_models.split(",") if (model := part.strip())),
         deepgram_api_key=os.environ.get("DEEPGRAM_API_KEY", "").strip(),
         deepgram_stt_model=os.environ.get("DEEPGRAM_STT_MODEL", "nova-3").strip(),
