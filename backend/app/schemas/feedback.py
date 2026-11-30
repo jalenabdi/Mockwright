@@ -1,4 +1,21 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class AnswerHighlight(BaseModel):
+    """A verified passage that helped, hurt, or could improve an answer."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: Literal["strength", "fix", "deduction"]
+    quote: str = Field(
+        min_length=3,
+        max_length=300,
+        description="An exact, contiguous substring of the referenced answer part.",
+    )
+    note: str = Field(min_length=1, description="One sentence explaining the highlight to the candidate.")
+    part: int = Field(ge=0, description="0 for the main answer; n for follow-up answer n.")
 
 
 class QuestionGrade(BaseModel):
@@ -9,6 +26,10 @@ class QuestionGrade(BaseModel):
     question_number: int = Field(ge=1, description="The question's position in the interview, from 1.")
     score: int = Field(ge=0, le=100, description="How strong this one answer was, from 0 to 100.")
     comment: str = Field(min_length=1, description="One sentence explaining the score.")
+    highlights: list[AnswerHighlight] = Field(
+        default_factory=list,
+        description="Verified passages from this answer. Empty for reports saved before highlights existed.",
+    )
 
 
 class FeedbackReport(BaseModel):
