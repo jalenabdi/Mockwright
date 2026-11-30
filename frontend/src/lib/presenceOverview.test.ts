@@ -4,6 +4,11 @@ import type { DeliverySummary, QuestionWithAnswer } from "./api";
 import { questionPresenceNotes } from "./presence";
 import { interviewOverview } from "./presenceOverview";
 
+const NORMS = {
+  filler_typical_max_per_100_words: 3.636364,
+  filler_high_min_per_100_words: 10.931818,
+} as const;
+
 function delivery(overrides: Partial<DeliverySummary> = {}): DeliverySummary {
   return {
     words: 100, seconds: 60, wpm: 100, seconds_source: "speech",
@@ -20,17 +25,18 @@ function question(order: number, presence: QuestionWithAnswer["presence"] = null
 }
 
 describe("questionPresenceNotes", () => {
-  it("returns pace followed by the existing filler note", () => {
+  it("returns pace followed by the filler note when a level is present", () => {
     expect(questionPresenceNotes(delivery({
-      wpm: 140, filler_total: 2, filler_per_minute: 2, fillers: { um: 2 }, top_filler: "um",
+      wpm: 140, filler_level: "above_typical", filler_total: 5, filler_per_minute: 5,
+      fillers: { um: 5 }, top_filler: "um", ...NORMS,
     }))).toEqual([
       "Pace: ~140 wpm, easy to follow.",
-      "Filler words: 2 (about 2 per minute). Most were “um”.",
+      "Filler words: a few more than usual (5, mostly 'um'). A short silent pause works just as well.",
     ]);
   });
 
-  it("omits pace when the delivery has no measured time", () => {
-    expect(questionPresenceNotes(delivery({ seconds: 0 }))).toEqual(["Filler words: none detected."]);
+  it("omits pace when the delivery has no measured time and skips filler without a level", () => {
+    expect(questionPresenceNotes(delivery({ seconds: 0 }))).toEqual([]);
   });
 });
 
@@ -57,24 +63,66 @@ describe("interviewOverview", () => {
     expect(overview?.pace?.timingNote).toMatch(/some answers were timed by the clock/);
   });
 
-  it("totals fillers, weights their rate by time, and orders the top five with alphabetical ties", () => {
+  it("bands typical fillers quietly from summed words and rates", () => {
     const overview = interviewOverview([
       question(1, { delivery: delivery({
-        seconds: 30, filler_total: 10, fillers: { um: 5, like: 2, uh: 2, so: 1 },
+        filler_total: 2, fillers: { um: 2 }, filler_level: "typical", ...NORMS,
       }) }),
       question(2, { delivery: delivery({
-        seconds: 90, filler_total: 7, fillers: { like: 2, um: 1, actually: 3, basically: 1 },
+        filler_total: 1, fillers: { um: 1 }, filler_level: "typical", ...NORMS,
       }) }),
     ]);
 
     expect(overview?.fillers).toEqual({
-      total: 17,
-      perMinute: 8.5,
+      total: 3,
+      level: "typical",
+      perMinute: 1.5,
+      breakdown: [],
+      topQuestion: null,
+    });
+  });
+
+  it("shows breakdown and the busiest question when fillers are above typical", () => {
+    const overview = interviewOverview([
+      question(1, { delivery: delivery({
+        seconds: 30, words: 80, filler_total: 6, fillers: { um: 3, like: 2, uh: 1 },
+        filler_level: "above_typical", ...NORMS,
+      }) }),
+      question(2, { delivery: delivery({
+        seconds: 90, words: 80, filler_total: 5, fillers: { like: 2, um: 1, actually: 2 },
+        filler_level: "above_typical", ...NORMS,
+      }) }),
+    ]);
+
+    expect(overview?.fillers).toEqual({
+      total: 11,
+      level: "above_typical",
+      perMinute: 5.5,
       breakdown: [
-        { term: "um", count: 6 }, { term: "like", count: 4 }, { term: "actually", count: 3 },
-        { term: "uh", count: 2 }, { term: "basically", count: 1 },
+        { term: "like", count: 4 },
+        { term: "um", count: 4 },
+        { term: "actually", count: 2 },
       ],
-      comparison: "Q1 had the most filler words (10). Q2 had the fewest (7).",
+      topQuestion: "Q1 had the most filler words (6).",
+    });
+  });
+
+  it("gives no filler band below 60 total words", () => {
+    const overview = interviewOverview([
+      question(1, { delivery: delivery({
+        words: 30, filler_total: 8, fillers: { um: 8 }, filler_level: null, ...NORMS,
+      }) }),
+      question(2, { delivery: delivery({
+        words: 25, filler_total: 5, fillers: { um: 5 }, filler_level: null, ...NORMS,
+      }) }),
+    ]);
+
+    expect(overview?.fillers).toMatchObject({
+      total: 13,
+      level: null,
+      breakdown: [
+        { term: "um", count: 13 },
+      ],
     });
   });
 
@@ -84,14 +132,34 @@ describe("interviewOverview", () => {
 
   it("keeps a row per question when some answers have no delivery data", () => {
     expect(interviewOverview([
-      question(1, { delivery: delivery() }), question(2),
+      question(1, { delivery: delivery({ filler_level: "typical", ...NORMS }) }), question(2),
     ])).toMatchObject({
       pace: { wpm: 100 },
-      fillers: { total: 0, perMinute: 0, breakdown: [], comparison: null },
+      fillers: { total: 0, level: "typical", perMinute: 0, breakdown: [], topQuestion: null },
       rows: [
-        { order: 1, wpm: 100, fillers: 0 },
+        { order: 1, wpm: 100, fillers: null },
         { order: 2, wpm: null, fillers: null },
       ],
     });
+  });
+
+  it("shows filler counts in the table only for above-typical or high questions", () => {
+    const overview = interviewOverview([
+      question(1, { delivery: delivery({
+        filler_total: 2, filler_level: "typical", ...NORMS,
+      }) }),
+      question(2, { delivery: delivery({
+        filler_total: 8, filler_level: "above_typical", ...NORMS,
+      }) }),
+      question(3, { delivery: delivery({
+        filler_total: 15, filler_level: "high", ...NORMS,
+      }) }),
+    ]);
+
+    expect(overview?.rows.map(({ order, fillers }) => ({ order, fillers }))).toEqual([
+      { order: 1, fillers: null },
+      { order: 2, fillers: 8 },
+      { order: 3, fillers: 15 },
+    ]);
   });
 });

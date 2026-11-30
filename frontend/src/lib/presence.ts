@@ -8,14 +8,12 @@ const EASY_MIN_WPM = 130;
 const EASY_MAX_WPM = 160;
 // Above this pace, the answer is fast.
 const TOUCH_FAST_MAX_WPM = 180;
-// A positive rate below one per minute gets its own wording so it never rounds to zero.
-const FILLER_RATE_MIN = 1;
-// "Most" means the top filler accounts for more than half of the observed fillers.
-const FILLER_MAJORITY = 0.5;
 // Comparing filler counts requires delivery data from at least two questions.
 export const MIN_QUESTIONS_FOR_SUMMARY = 2;
 // Show the five most frequent filler terms in the interview overview.
 export const FILLER_BREAKDOWN_LIMIT = 5;
+// Show the top three filler terms on the overview tile when fillers stand out.
+export const FILLER_TILE_BREAKDOWN_LIMIT = 3;
 
 export function paceBand(wpm: number): string {
   const rounded = Math.round(wpm);
@@ -35,20 +33,27 @@ export function paceNote({ words, seconds, wpm }: DeliverySummary): string | nul
     : `${note} ${EASY_MIN_WPM}–${EASY_MAX_WPM} is easy to follow.`;
 }
 
-export function fillerNote({ filler_total, filler_per_minute, seconds, top_filler, fillers }: DeliverySummary): string {
-  if (filler_total === 0) return "Filler words: none detected.";
+function fillerCountPhrase(filler_total: number, top_filler: string | null): string {
+  return top_filler ? `(${filler_total}, mostly '${top_filler}')` : `(${filler_total})`;
+}
 
-  const rate = filler_per_minute < FILLER_RATE_MIN
-    ? "less than 1 per minute"
-    : `about ${Math.round(filler_per_minute)} per minute`;
-  const countNote = `Filler words: ${filler_total}${seconds > 0 ? ` (${rate})` : ""}.`;
-  if (!top_filler || filler_total === 1) return countNote;
-  const majority = fillers[top_filler] > filler_total * FILLER_MAJORITY;
-  return `${countNote} ${majority ? "Most were" : "Most common:"} “${top_filler}”.`;
+export function fillerNote({
+  filler_total,
+  filler_level,
+  top_filler,
+}: DeliverySummary): string | null {
+  if (filler_level == null) return null;
+  if (filler_level === "typical") {
+    return "Filler words: in the normal range for natural speech.";
+  }
+  const count = fillerCountPhrase(filler_total, top_filler);
+  if (filler_level === "above_typical") {
+    return `Filler words: a few more than usual ${count}. A short silent pause works just as well.`;
+  }
+  return `Filler words: noticeably frequent ${count}. Try pausing silently while you think.`;
 }
 
 export function questionPresenceNotes(delivery: DeliverySummary): string[] {
   return [paceNote(delivery), fillerNote(delivery)]
     .filter((note): note is string => note !== null && note !== "");
 }
-
