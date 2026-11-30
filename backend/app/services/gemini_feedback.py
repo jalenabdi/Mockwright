@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal, Protocol, cast
 
 from google.genai import types
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ..config import get_settings
 from ..schemas.feedback import AnswerHighlight, FeedbackReport, QuestionGrade
@@ -58,6 +58,20 @@ class _GeminiQuestionGrade(BaseModel):
     highlights: list[_GeminiAnswerHighlight] = Field(
         description="Evidence highlights from this answer; no more than 3 of each kind"
     )
+
+    @field_validator("highlights", mode="before")
+    @classmethod
+    def drop_malformed_highlights(cls, value: Any) -> list[_GeminiAnswerHighlight]:
+        """Validate highlights independently so one bad item cannot reject the report."""
+        if not isinstance(value, list):
+            return []
+        valid: list[_GeminiAnswerHighlight] = []
+        for raw in value:
+            try:
+                valid.append(_GeminiAnswerHighlight.model_validate(raw))
+            except (ValidationError, TypeError):
+                continue
+        return valid
 
 
 class _GeminiFeedback(BaseModel):
