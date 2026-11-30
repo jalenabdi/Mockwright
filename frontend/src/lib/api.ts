@@ -337,15 +337,6 @@ export const api = {
     await request(`/interviews/${id}`, { method: "DELETE" });
   },
 
-  uploadPresence: async (interviewId: number, questionId: number, metrics: PresenceVisionIn): Promise<void> => {
-    await request(`/interviews/${interviewId}/questions/${questionId}/presence`, {
-      method: "PUT",
-      json: metrics,
-      ignoreUnauthorized: true,
-      signal: AbortSignal.timeout(5000),
-    });
-  },
-
   uploadRecording: (
     interviewId: number,
     questionId: number,

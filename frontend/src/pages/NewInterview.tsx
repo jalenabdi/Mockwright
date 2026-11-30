@@ -5,7 +5,6 @@ import { AppHeader } from "../components/AppHeader";
 import { Button, ErrorNote, Spinner } from "../components/ui";
 import { api, wakeServer, type ExperienceLevel, type SavedResume } from "../lib/api";
 import { formatDate, LEVELS, usePageTitle } from "../lib/format";
-import { readPresencePreference, savePresencePreference } from "../lib/presencePreference";
 
 const MAX_RESUME_BYTES = 5 * 1024 * 1024;
 const RESUME_TYPES = ".pdf,.docx,.txt,.md";
@@ -131,32 +130,8 @@ export default function NewInterview() {
   const [jobDescription, setJobDescription] = useState("");
   const [resume, setResume] = useState<SavedResume | null | undefined>(undefined); // undefined while loading
   const [useResume, setUseResume] = useState(true);
-  const [presencePreference, setPresencePreference] = useState(readPresencePreference);
-  const [cameraDenied, setCameraDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    let permission: PermissionStatus | undefined;
-    const onChange = () => setCameraDenied(permission?.state === "denied");
-    async function checkCameraPermission() {
-      try {
-        const result = await navigator.permissions?.query({ name: "camera" });
-        if (cancelled || !result) return;
-        permission = result;
-        onChange();
-        permission.addEventListener("change", onChange);
-      } catch {
-        // Permission queries for cameras are optional in some browsers.
-      }
-    }
-    void checkCameraPermission();
-    return () => {
-      cancelled = true;
-      permission?.removeEventListener("change", onChange);
-    };
-  }, []);
 
   useEffect(() => {
     wakeServer();
@@ -187,7 +162,7 @@ export default function NewInterview() {
         use_resume: Boolean(resume) && useResume,
       });
       navigate(`/interviews/${interview.id}`, {
-        state: { interview, presenceEnabled: presencePreference && !cameraDenied },
+        state: { interview },
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not start the interview.");
@@ -260,29 +235,6 @@ export default function NewInterview() {
           </div>
 
           <ResumeField resume={resume} onChange={setResume} use={useResume} onUseChange={setUseResume} />
-
-          <div>
-            <label className="flex items-center gap-2.5 text-[15px] text-fg">
-              <input
-                type="checkbox"
-                checked={presencePreference && !cameraDenied}
-                disabled={cameraDenied || submitting}
-                aria-describedby={cameraDenied ? "presence-camera-note" : undefined}
-                onChange={(event) => {
-                  const enabled = event.target.checked;
-                  setPresencePreference(enabled);
-                  savePresencePreference(enabled);
-                }}
-                className="size-[18px] accent-[#f4f4f6] disabled:opacity-50"
-              />
-              Presence coaching (posture and eye contact)
-            </label>
-            {cameraDenied && (
-              <p id="presence-camera-note" className="mt-2 text-[13px] text-muted">
-                Presence coaching needs camera access, which is blocked in your browser settings.
-              </p>
-            )}
-          </div>
 
           <div className="flex flex-col gap-4">
             {error && <ErrorNote>{error}</ErrorNote>}
