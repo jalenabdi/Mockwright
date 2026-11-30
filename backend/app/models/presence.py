@@ -28,6 +28,7 @@ class PresenceReport(Base):
         ForeignKey("interview_questions.id", ondelete="CASCADE")
     )
     delivery: Mapped[StoredDelivery | None] = mapped_column(PortableJSON)
+    # Unused now that vision tracking is removed. Retained for existing reports.
     vision: Mapped[dict[str, Any] | None] = mapped_column(PortableJSON)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
