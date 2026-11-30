@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 
 import { AppHeader } from "../components/AppHeader";
+import { AnswerHighlights } from "../components/AnswerHighlights";
 import { PresenceOverview } from "../components/PresenceOverview";
 import { ScoreCard } from "../components/ScoreCard";
 import { Button, Icon, LinkButton, Spinner } from "../components/ui";
@@ -122,6 +123,7 @@ function AnswerRow({
   const [recordingOpen, setRecordingOpen] = useState(false);
   const id = `answer-${order}`;
   const recordingId = `${id}-recording`;
+  const highlights = grade?.highlights ?? [];
 
   function toggleAnswer() {
     if (open) {
@@ -186,13 +188,26 @@ function AnswerRow({
               </div>
             </>
           )}
+          {highlights.length > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-muted" aria-label="Answer highlight legend">
+              <span className="font-semibold text-fg/85">Highlights</span>
+              <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-sm bg-emerald-400/70" />Strong part</span>
+              <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-sm bg-sky-400/70" />Could be sharper</span>
+              <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-sm bg-amber-400/70" />Cost you points</span>
+            </div>
+          )}
           <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">Your answer</p>
-          <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-fg/85">{answer ?? "No answer saved."}</p>
-          {followUps.map((f) => (
+          <AnswerHighlights text={answer ?? "No answer saved."} highlights={highlights.filter((highlight) => highlight.part === 0)} />
+          {followUps.map((f, index) => (
             <div key={f.id} className="mt-5 border-l-2 border-line pl-4">
               <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">Follow-up</p>
               <p className="text-[15px] font-semibold leading-snug">{f.question_text}</p>
-              <p className="mt-2 whitespace-pre-wrap text-[15px] leading-relaxed text-fg/85">{f.answer_text ?? "No answer saved."}</p>
+              <div className="mt-2">
+                <AnswerHighlights
+                  text={f.answer_text ?? "No answer saved."}
+                  highlights={highlights.filter((highlight) => highlight.part === index + 1)}
+                />
+              </div>
             </div>
           ))}
         </div>
