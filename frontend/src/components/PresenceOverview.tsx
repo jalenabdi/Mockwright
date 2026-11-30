@@ -4,11 +4,21 @@ import { Icon } from "./ui";
 import type { QuestionWithAnswer } from "../lib/api";
 import { interviewOverview } from "../lib/presenceOverview";
 
-function MetricTile({ title, value, children }: { title: string; value: string; children: ReactNode }) {
+function MetricTile({
+  title,
+  value,
+  secondary,
+  children,
+}: {
+  title: string;
+  value: string;
+  secondary?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="min-w-0 rounded-2xl border border-line bg-panel-2 p-4 sm:p-5">
+    <div className={`min-w-0 rounded-2xl border border-line bg-panel-2 p-4 sm:p-5${secondary ? " text-muted" : ""}`}>
       <h3 className="text-sm font-semibold text-muted">{title}</h3>
-      <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">{value}</p>
+      <p className={`mt-2 font-bold tracking-tight tabular-nums${secondary ? "text-base" : "text-2xl"}`}>{value}</p>
       <div className="mt-2 space-y-1 text-sm leading-relaxed text-muted">{children}</div>
     </div>
   );
@@ -38,8 +48,14 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
           </MetricTile>
         )}
         {fillers && (
-          <MetricTile title="Filler words" value={`${fillers.total} detected`}>
-            {fillers.perMinute !== null && <p>{rateLabel(fillers.perMinute)} per minute</p>}
+          <MetricTile
+            title="Filler words"
+            value={fillers.level === "typical" ? "In the normal range" : `${fillers.total} detected`}
+            secondary={fillers.level === "typical"}
+          >
+            {fillers.level !== "typical" && fillers.perMinute !== null && (
+              <p>{rateLabel(fillers.perMinute)} per minute</p>
+            )}
             {fillers.breakdown.length > 0 && (
               <ul aria-label="Most common filler words" className="flex flex-wrap gap-1.5 pt-1">
                 {fillers.breakdown.map(({ term, count }) => (
@@ -49,7 +65,7 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
                 ))}
               </ul>
             )}
-            {fillers.comparison && <p>{fillers.comparison}</p>}
+            {fillers.topQuestion && <p>{fillers.topQuestion}</p>}
           </MetricTile>
         )}
       </div>
@@ -63,11 +79,11 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
           </tr>
         </thead>
         <tbody className="tabular-nums">
-          {rows.map(({ id, order, wpm, fillers }) => (
+          {rows.map(({ id, order, wpm, fillers: fillerCount }) => (
             <tr key={id} className="border-b border-line">
               <th scope="row" className="py-2 pr-2 font-medium">Q{order}</th>
               <td className="px-2 py-2 text-right">{wpm === null ? "—" : Math.round(wpm)}</td>
-              <td className="px-2 py-2 text-right">{fillers ?? "—"}</td>
+              <td className="px-2 py-2 text-right">{fillerCount ?? "—"}</td>
             </tr>
           ))}
         </tbody>
