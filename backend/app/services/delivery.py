@@ -5,7 +5,14 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Literal, TypedDict
 
+from .filler_norms import (
+    HIGH_MIN_PER_100_WORDS,
+    MIN_WORDS_FOR_LEVEL,
+    TYPICAL_MAX_PER_100_WORDS,
+)
+
 SecondsSource = Literal["speech", "timer"]
+FillerLevel = Literal["typical", "above_typical", "high"]
 
 
 class DeliveryTurn(TypedDict):
@@ -23,6 +30,10 @@ class DeliverySummary(TypedDict):
     seconds_source: SecondsSource
     filler_total: int
     filler_per_minute: float
+    filler_per_100_words: float
+    filler_level: FillerLevel | None
+    filler_typical_max_per_100_words: float
+    filler_high_min_per_100_words: float
     fillers: dict[str, int]
     top_filler: str | None
 
@@ -34,16 +45,20 @@ _DISFLUENCIES = re.compile(
     re.IGNORECASE,
 )
 _LIST_CONTINUATION = re.compile(r"[^.!?;:]*,")
-_FILLERS = {
+_HESITATIONS = {
     term: re.compile(r"\b" + r"\s+".join(term.split()) + r"\b", re.IGNORECASE)
-    for term in ("um", "uh", "you know", "kind of", "sort of", "basically", "actually")
+    for term in ("um", "uh", "erm")
 }
-_SENTENCE_SO = re.compile(r"""(?:^|[.!?])\s*["'“‘(]*so\b""", re.IGNORECASE)
 _LIKE = re.compile(
-    r"\b(?:would|i|we|they|you|looks?|feels?|seems?|sounds?|something|just)\s+like\b"
-    r"|\b(?P<filler>like)\b(?!\s+to\b)",
+    r"""(?:^|[.!?]\s*|,\s*)["'“‘(]*(?P<filler>like)\b(?=\s*,)""",
     re.IGNORECASE,
 )
+_YOU_KNOW = re.compile(
+    r"""(?:^|[.!?]\s*|[,;:]\s*)["'“‘(]*(?P<filler>you know)\b"""
+    r"(?=\s*(?:[,.;:!?]|$))",
+    re.IGNORECASE,
+)
+_COUNTED_FILLERS = frozenset((*_HESITATIONS, "like", "you know"))
 _WORD = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*")
 
 
@@ -84,15 +99,23 @@ def strip_disfluencies(text: str) -> str:
     return "".join(pieces)
 
 
+def count_fillers(raw_transcript: str) -> dict[str, int]:
+    """Count only clear hesitation sounds and discourse-marker uses."""
+    fillers = {
+        term: len(pattern.findall(raw_transcript))
+        for term, pattern in _HESITATIONS.items()
+    }
+    fillers["like"] = len(_LIKE.findall(raw_transcript))
+    fillers["you know"] = len(_YOU_KNOW.findall(raw_transcript))
+    return {term: count for term, count in fillers.items() if count}
+
+
 def measure_turn(
     follow_up_id: int | None,
     raw_transcript: str,
     speaking_seconds: float | None,
     answer_seconds: float,
 ) -> DeliveryTurn:
-    fillers = {term: len(pattern.findall(raw_transcript)) for term, pattern in _FILLERS.items()}
-    fillers["so"] = len(_SENTENCE_SO.findall(raw_transcript))
-    fillers["like"] = sum(match["filler"] is not None for match in _LIKE.finditer(raw_transcript))
     seconds = answer_seconds
     source: SecondsSource = "timer"
     if speaking_seconds is not None and speaking_seconds > 0:
@@ -102,7 +125,7 @@ def measure_turn(
         "words": len(_WORD.findall(strip_disfluencies(raw_transcript))),
         "seconds": seconds,
         "seconds_source": source,
-        "fillers": {term: count for term, count in fillers.items() if count},
+        "fillers": count_fillers(raw_transcript),
     }
 
 
@@ -115,8 +138,23 @@ def aggregate_delivery(turns: Sequence[DeliveryTurn]) -> DeliverySummary | None:
     rate_seconds = max(seconds, 1.0)
     fillers: Counter[str] = Counter()
     for turn in turns:
-        fillers.update(turn["fillers"])
+        fillers.update(
+            {
+                term: count
+                for term, count in turn["fillers"].items()
+                if term in _COUNTED_FILLERS
+            }
+        )
     filler_total = fillers.total()
+    filler_per_100_words = filler_total * 100 / words if words else 0
+    filler_level: FillerLevel | None = None
+    if words >= MIN_WORDS_FOR_LEVEL:
+        if filler_per_100_words <= TYPICAL_MAX_PER_100_WORDS:
+            filler_level = "typical"
+        elif filler_per_100_words >= HIGH_MIN_PER_100_WORDS:
+            filler_level = "high"
+        else:
+            filler_level = "above_typical"
     return {
         "words": words,
         "seconds": seconds,
@@ -124,6 +162,10 @@ def aggregate_delivery(turns: Sequence[DeliveryTurn]) -> DeliverySummary | None:
         "seconds_source": "speech" if all(turn["seconds_source"] == "speech" for turn in turns) else "timer",
         "filler_total": filler_total,
         "filler_per_minute": filler_total * 60 / rate_seconds if seconds else 0,
+        "filler_per_100_words": filler_per_100_words,
+        "filler_level": filler_level,
+        "filler_typical_max_per_100_words": TYPICAL_MAX_PER_100_WORDS,
+        "filler_high_min_per_100_words": HIGH_MIN_PER_100_WORDS,
         "fillers": dict(fillers),
         "top_filler": min(fillers, key=lambda term: (-fillers[term], term)) if fillers else None,
     }

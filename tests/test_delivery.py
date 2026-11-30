@@ -8,19 +8,22 @@ from backend.app.services.delivery import aggregate_delivery, measure_turn, stri
     [
         ("Um, we used a forum.", {"um": 1}),
         ("Uh, I did it.", {"uh": 1}),
-        ("I, YOU KNOW, led it.", {"you know": 1}),
-        ("It was kind of tricky.", {"kind of": 1}),
-        ("It sort of worked.", {"sort of": 1}),
-        ("It was basically done.", {"basically": 1}),
-        ("Actually, it worked.", {"actually": 1}),
-        ("So it worked! So, we shipped. Did it last? So far, yes. It was so good.", {"so": 3}),
+        ("Erm, I did it.", {"erm": 1}),
+        ("You know, we shipped it. It worked, you know.", {"you know": 2}),
+        ("You know the answer. Do you know? Did you know it? I think you know.", {}),
         ("It was, like, huge.", {"like": 1}),
+        ("Like, this was difficult.", {"like": 1}),
         (
             "I would like tea. I like tea. We like it. They like tea. You like tea. "
             "Like to help. It looks like rain. Look like rain. Feels like rain. "
             "Feel like rain. Seems like rain. Seem like rain. Sounds like rain. "
             "Sound like rain. Something like that. Just like that. She likes tea. "
-            "He liked tea. A likeness.",
+            "He liked tea. A likeness. A tool like this works.",
+            {},
+        ),
+        (
+            "So it worked. Actually, it worked. It was basically done. "
+            "It was kind of tricky. It sort of worked.",
             {},
         ),
     ],
@@ -68,3 +71,61 @@ def test_subsecond_duration_uses_a_one_second_floor_for_rates():
     assert report["seconds"] == 5e-324
     assert report["wpm"] == 180
     assert report["filler_per_minute"] == 60
+
+
+def test_aggregate_filters_fillers_from_old_stored_turns():
+    report = aggregate_delivery(
+        [
+            {
+                "follow_up_id": None,
+                "words": 100,
+                "seconds": 60,
+                "seconds_source": "speech",
+                "fillers": {
+                    "um": 2,
+                    "like": 1,
+                    "you know": 1,
+                    "so": 4,
+                    "actually": 3,
+                    "basically": 2,
+                    "kind of": 2,
+                    "sort of": 1,
+                },
+            }
+        ]
+    )
+
+    assert report["filler_total"] == 4
+    assert report["filler_per_100_words"] == 4
+    assert report["fillers"] == {"um": 2, "like": 1, "you know": 1}
+    assert report["top_filler"] == "um"
+
+
+@pytest.mark.parametrize(
+    ("words", "fillers", "expected"),
+    [
+        (59, 20, None),
+        (60, 0, "typical"),
+        (100, 2, "typical"),
+        (100, 3, "above_typical"),
+        (100, 4, "high"),
+    ],
+)
+def test_filler_level_boundaries(monkeypatch, words, fillers, expected):
+    monkeypatch.setattr("backend.app.services.delivery.TYPICAL_MAX_PER_100_WORDS", 2)
+    monkeypatch.setattr("backend.app.services.delivery.HIGH_MIN_PER_100_WORDS", 4)
+    report = aggregate_delivery(
+        [
+            {
+                "follow_up_id": None,
+                "words": words,
+                "seconds": 60,
+                "seconds_source": "speech",
+                "fillers": {"um": fillers},
+            }
+        ]
+    )
+
+    assert report["filler_level"] == expected
+    assert report["filler_typical_max_per_100_words"] == 2
+    assert report["filler_high_min_per_100_words"] == 4
