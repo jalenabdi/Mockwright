@@ -17,7 +17,7 @@ from ..schemas.interview import (
     QuestionWithAnswer,
     StartInterviewRequest,
 )
-from ..schemas.presence import PresenceOut, PresenceVisionIn
+from ..schemas.presence import PresenceOut
 from ..schemas.typed_answer import SubmitAnswerResponse, TypedAnswerInput, TypedAnswerReturn
 from ..services import interview_service
 from ..services.delivery import aggregate_delivery, measure_turn
@@ -30,7 +30,6 @@ from ..services.exceptions import (
     QuestionNotInInterviewError,
     QuestionOutOfOrderError,
 )
-from ..services.presence import report_for_update
 from ..services.recording_store import RecordingStorage, get_recording_store
 from ..services.question_generator import (
     TOTAL_QUESTIONS,
@@ -73,7 +72,6 @@ def _presence_out(report: PresenceReport | None) -> PresenceOut | None:
         return None
     return PresenceOut(
         delivery=aggregate_delivery(report.delivery["turns"]) if report.delivery else None,
-        vision=PresenceVisionIn.model_validate(report.vision) if report.vision is not None else None,
     )
 
 
@@ -197,20 +195,6 @@ def list_interviews(current_user: CurrentUser, db: DbSession) -> list[InterviewS
 def get_interview(interview: OwnedInterview, db: DbSession) -> InterviewDetail:
     """Status, progress, and every question asked so far with its answer."""
     return _load_detail(db, interview.id)
-
-
-@router.put("/{interview_id}/questions/{question_id}/presence", response_model=PresenceVisionIn)
-def upload_presence_vision(
-    question_id: int, payload: PresenceVisionIn, interview: OwnedInterview, db: DbSession,
-) -> PresenceVisionIn:
-    """Save or replace the vision metrics for a question."""
-    question = db.get(InterviewQuestion, question_id)
-    if question is None or question.interview_id != interview.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found.")
-    report = report_for_update(db, question_id)
-    report.vision = payload.model_dump(mode="json")
-    db.commit()
-    return payload
 
 
 @router.delete("/{interview_id}", status_code=status.HTTP_204_NO_CONTENT)

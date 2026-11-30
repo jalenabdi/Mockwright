@@ -70,22 +70,14 @@ export interface DeliverySummary {
   filler_per_minute: number;
   fillers: Record<string, number>;
   top_filler: string | null;
-}
-
-export interface PresenceVisionIn {
-  version: 1;
-  sampled_seconds: number;
-  face_visible_ratio: number;
-  eye_contact_ratio: number | null;
-  slouch_ratio: number | null;
-  head_movement_events: number;
-  baseline_ok: boolean;
-  moments: { t: number; kind: "look_away" | "slouch"; duration: number }[];
+  filler_per_100_words?: number;
+  filler_level?: "typical" | "above_typical" | "high" | null;
+  filler_typical_max_per_100_words?: number;
+  filler_high_min_per_100_words?: number;
 }
 
 interface Presence {
   delivery: DeliverySummary | null;
-  vision: PresenceVisionIn | null;
 }
 
 export interface FeedbackReport {
@@ -106,7 +98,16 @@ export interface QuestionGrade {
   question_number: number;
   score: number;
   comment: string;
+  highlights?: AnswerHighlight[];
 }
+
+export type AnswerHighlight = {
+  kind: "strength" | "fix" | "deduction";
+  quote: string;
+  note: string;
+  /** 0 for the main answer, or n for the nth follow-up answer. */
+  part: number;
+};
 
 export interface InterviewSummary {
   id: number;
@@ -335,15 +336,6 @@ export const api = {
 
   deleteInterview: async (id: number): Promise<void> => {
     await request(`/interviews/${id}`, { method: "DELETE" });
-  },
-
-  uploadPresence: async (interviewId: number, questionId: number, metrics: PresenceVisionIn): Promise<void> => {
-    await request(`/interviews/${interviewId}/questions/${questionId}/presence`, {
-      method: "PUT",
-      json: metrics,
-      ignoreUnauthorized: true,
-      signal: AbortSignal.timeout(5000),
-    });
   },
 
   uploadRecording: (
