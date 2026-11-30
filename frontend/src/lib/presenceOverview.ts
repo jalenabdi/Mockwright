@@ -1,5 +1,9 @@
 import type { DeliverySummary, QuestionWithAnswer } from "./api";
-import { FILLER_BREAKDOWN_LIMIT, MIN_QUESTIONS_FOR_SUMMARY, paceBand } from "./presence";
+import {
+  FILLER_TILE_BREAKDOWN_LIMIT,
+  MIN_QUESTIONS_FOR_SUMMARY,
+  paceBand,
+} from "./presence";
 
 interface MeasuredDelivery {
   order: number;
@@ -13,6 +17,8 @@ interface QuestionRow {
   fillers: number | null;
 }
 
+export type FillerBand = "typical" | "above_typical" | "high";
+
 export interface PresenceOverview {
   pace: {
     wpm: number;
@@ -24,14 +30,16 @@ export interface PresenceOverview {
   } | null;
   fillers: {
     total: number;
+    level: FillerBand | null;
     perMinute: number | null;
     breakdown: { term: string; count: number }[];
-    comparison: string | null;
+    topQuestion: string | null;
   } | null;
   rows: QuestionRow[];
 }
 
 const questionList = new Intl.ListFormat("en", { type: "conjunction" });
+const MIN_WORDS_FOR_FILLER_BAND = 60;
 
 function questionsLabel(orders: number[]): string {
   return questionList.format(orders.map((order) => `Q${order}`));
@@ -70,6 +78,21 @@ function paceOverview(measured: MeasuredDelivery[], seconds: number): PresenceOv
   };
 }
 
+function fillerBand(
+  totalFillers: number,
+  totalWords: number,
+  typicalMax: number | undefined,
+  highMin: number | undefined,
+): FillerBand | null {
+  if (totalWords < MIN_WORDS_FOR_FILLER_BAND || typicalMax === undefined || highMin === undefined) {
+    return null;
+  }
+  const per100 = (totalFillers / totalWords) * 100;
+  if (per100 <= typicalMax) return "typical";
+  if (per100 >= highMin) return "high";
+  return "above_typical";
+}
+
 function fillerOverview(measured: MeasuredDelivery[], seconds: number): PresenceOverview["fillers"] {
   if (!measured.length) return null;
   const counts = new Map<string, number>();
@@ -79,33 +102,43 @@ function fillerOverview(measured: MeasuredDelivery[], seconds: number): Presence
     }
     return { order, count: delivery.filler_total };
   });
+  const totalWords = measured.reduce((sum, { delivery }) => sum + delivery.words, 0);
   const total = byQuestion.reduce((sum, { count }) => sum + count, 0);
-  const breakdown = [...counts]
-    .filter(([, count]) => count > 0)
-    .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b, "en"))
-    .slice(0, FILLER_BREAKDOWN_LIMIT)
-    .map(([term, count]) => ({ term, count }));
-  let comparison = null;
-  if (byQuestion.length >= MIN_QUESTIONS_FOR_SUMMARY) {
+  const thresholdSource = measured.find(({ delivery }) =>
+    delivery.filler_typical_max_per_100_words !== undefined
+    && delivery.filler_high_min_per_100_words !== undefined,
+  )?.delivery;
+  const level = fillerBand(
+    total,
+    totalWords,
+    thresholdSource?.filler_typical_max_per_100_words,
+    thresholdSource?.filler_high_min_per_100_words,
+  );
+  const breakdown = level === "typical"
+    ? []
+    : [...counts]
+        .filter(([, count]) => count > 0)
+        .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b, "en"))
+        .slice(0, FILLER_TILE_BREAKDOWN_LIMIT)
+        .map(([term, count]) => ({ term, count }));
+  let topQuestion = null;
+  if (level !== "typical" && level !== null && byQuestion.length >= MIN_QUESTIONS_FOR_SUMMARY) {
     const most = Math.max(...byQuestion.map(({ count }) => count));
-    const fewest = Math.min(...byQuestion.map(({ count }) => count));
-    const labelsFor = (target: number) => questionsLabel(
-      byQuestion.filter(({ count }) => count === target).map(({ order }) => order),
-    );
-    comparison = most === fewest
-      ? `${labelsFor(most)} each had ${most} detected.`
-      : `${labelsFor(most)} had the most filler words (${most}). ${labelsFor(fewest)} had the fewest (${fewest}).`;
+    topQuestion = `${questionsLabel(
+      byQuestion.filter(({ count }) => count === most).map(({ order }) => order),
+    )} had the most filler words (${most}).`;
   }
-  return { total, perMinute: seconds > 0 ? (total * 60) / seconds : null, breakdown, comparison };
+  return { total, level, perMinute: seconds > 0 ? (total * 60) / seconds : null, breakdown, topQuestion };
 }
 
 function questionRow({ id, question_order, presence }: QuestionWithAnswer): QuestionRow {
   const delivery = presence?.delivery;
+  const showFillers = delivery?.filler_level === "above_typical" || delivery?.filler_level === "high";
   return {
     id,
     order: question_order,
     wpm: delivery && delivery.words > 0 && delivery.seconds > 0 ? delivery.wpm : null,
-    fillers: delivery?.filler_total ?? null,
+    fillers: showFillers ? delivery.filler_total : null,
   };
 }
 
