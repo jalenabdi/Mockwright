@@ -4,11 +4,14 @@ from typing import Any
 
 import pytest
 from google.genai import errors
+from sqlalchemy import select
 
 from backend.app.config import get_settings
 from backend.app.main import app
+from backend.app.models import Feedback
 from backend.app.schemas.feedback import AnswerHighlight, FeedbackReport, QuestionGrade
 from backend.app.services import gemini, gemini_feedback
+from backend.app.services.deepgram import to_event
 from backend.app.services.gemini_feedback import (
     FeedbackGenerationError,
     FeedbackUnavailableError,
@@ -155,6 +158,78 @@ def test_history_and_detail_show_the_saved_score(client, auth_headers, completed
     assert history[0]["total_score"] == 82
     detail = client.get(f"/interviews/{completed_interview['id']}", headers=auth_headers).json()
     assert detail["feedback"]["next_step"] == "State one measurable result per answer."
+
+
+def test_feedback_resolves_highlights_on_every_response_without_saving_timestamps(
+    client, auth_headers, start_interview, answer_current, question_generator, feedback_generator, session_factory,
+):
+    interview = start_interview()
+    question_id = interview["current_question"]["id"]
+    url = f"/interviews/{interview['id']}"
+    question_generator.follow_ups = ["How did you deliver it?", "What changed?"]
+
+    event = to_event({
+        "type": "Results", "is_final": True, "duration": 0.53,
+        "channel": {"alternatives": [{
+            "transcript": "We shipped.",
+            "words": [
+                {"word": "we", "punctuated_word": "We", "start": 0.43, "end": 0.51},
+                {"word": "shipped", "punctuated_word": "shipped.", "start": 0.52, "end": 0.96},
+            ],
+        }]},
+    })
+    assert event is not None
+
+    def submit(follow_up_id, offset):
+        delivery = None if offset is None else {
+            "raw_transcript": event["raw"],
+            "speaking_seconds": event["duration"],
+            "answer_seconds": 1,
+            "timeline": {"video_offset_seconds": offset, "words": event["words"]},
+        }
+        response = client.post(
+            f"{url}/answers",
+            json={
+                "question_id": question_id, "follow_up_id": follow_up_id,
+                "answer_text": event["text"], "delivery": delivery,
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    # The Vitest trace uses one clip start (1000ms) and first audio frames at 3320ms and 43160ms.
+    main = submit(None, 2.32)
+    first_follow_up = submit(main["follow_up"]["id"], None)
+    second_follow_up = submit(first_follow_up["follow_up"]["id"], 42.16)
+    interview = {**interview, "current_question": second_follow_up["next_question"]}
+    for n in range(2, 6):
+        interview, _ = answer_current(interview, text=f"Answer number {n}")
+
+    report = REPORT.model_copy(deep=True)
+    report.question_grades[0].highlights = [
+        AnswerHighlight(kind="strength", quote="We shipped", note="You explained the outcome.", part=part)
+        for part in range(3)
+    ]
+    feedback_generator.result = report
+
+    created = client.post(f"{url}/feedback", headers=auth_headers)
+    assert created.status_code == 201
+    grades = created.json()["question_grades"]
+    assert [highlight["start_seconds"] for highlight in grades[0]["highlights"]] == [2.8, None, 42.6]
+    assert grades[1]["highlights"][0]["start_seconds"] is None
+    repeated = client.post(f"{url}/feedback", headers=auth_headers)
+    assert repeated.status_code == 200
+    assert repeated.json() == created.json()
+    assert client.get(f"{url}/feedback", headers=auth_headers).json() == created.json()
+    detail = client.get(url, headers=auth_headers)
+    assert detail.json()["feedback"] == created.json()
+    assert "timeline" not in detail.text
+
+    with session_factory() as db:
+        saved = db.scalar(select(Feedback).filter_by(interview_id=interview["id"]))
+        assert saved is not None
+        assert [highlight.get("start_seconds") for highlight in saved.question_grades[0]["highlights"]] == [None] * 3
 
 
 @pytest.mark.parametrize(

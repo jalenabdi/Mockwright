@@ -11,6 +11,7 @@ recovered by simply asking for the current turn again.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
@@ -25,6 +26,7 @@ from ..models import (
     Interview,
     InterviewQuestion,
 )
+from ..schemas.feedback import FeedbackReport
 from .delivery import DeliveryTurn
 from .exceptions import (
     AnswerAlreadyExistsError,
@@ -34,6 +36,7 @@ from .exceptions import (
     QuestionNotInInterviewError,
     QuestionOutOfOrderError,
 )
+from .highlight_timing import resolve_start_seconds
 from .presence import record_delivery
 from .question_generator import (
     MAX_FOLLOW_UPS,
@@ -92,6 +95,26 @@ def conversation_so_far(db: Session, interview_id: int) -> list[Turn]:
         )
         for q in questions
     ]
+
+
+def feedback_with_highlight_times(
+    report: FeedbackReport, questions: Iterable[InterviewQuestion],
+) -> FeedbackReport:
+    """Resolve timestamps for the response without changing the saved report."""
+    timelines = {}
+    for question in questions:
+        if question.answer is not None:
+            timelines[question.question_order, 0] = question.answer.timeline
+        for follow_up in question.follow_ups:
+            timelines[question.question_order, follow_up.position] = follow_up.timeline
+
+    timed_report = report.model_copy(deep=True)
+    for grade in timed_report.question_grades:
+        for highlight in grade.highlights:
+            highlight.start_seconds = resolve_start_seconds(
+                highlight.quote, timelines.get((grade.question_number, highlight.part)),
+            )
+    return timed_report
 
 
 def start_interview(
@@ -238,7 +261,7 @@ def _clean_answer(answer_text: str) -> str:
 
 def save_answer(
     db: Session, interview_id: int, question_id: int, answer_text: str,
-    *, delivery: DeliveryTurn | None = None,
+    *, delivery: DeliveryTurn | None = None, timeline: dict | None = None,
 ) -> Answer:
     """Save the answer to the current main question.
 
@@ -259,7 +282,7 @@ def save_answer(
         if question.question_order != interview.current_question_position:
             raise QuestionOutOfOrderError(f"Question {question_id!r} is not the current question.")
 
-        answer = Answer(interview_question_id=question_id, answer_text=text)
+        answer = Answer(interview_question_id=question_id, answer_text=text, timeline=timeline)
         db.add(answer)
         if delivery is not None:
             record_delivery(db, question_id, delivery)
@@ -276,7 +299,7 @@ def save_answer(
 
 def save_follow_up_answer(
     db: Session, interview_id: int, question_id: int, follow_up_id: int, answer_text: str,
-    *, delivery: DeliveryTurn | None = None,
+    *, delivery: DeliveryTurn | None = None, timeline: dict | None = None,
 ) -> FollowUp:
     """Save the answer to the open follow-up on the current question."""
     text = _clean_answer(answer_text)
@@ -299,6 +322,7 @@ def save_follow_up_answer(
             raise QuestionOutOfOrderError(f"Follow-up {follow_up_id!r} is not on the current question.")
 
         follow_up.answer_text = text
+        follow_up.timeline = timeline
         if delivery is not None:
             record_delivery(db, question_id, delivery)
         db.commit()

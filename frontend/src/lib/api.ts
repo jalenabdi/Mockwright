@@ -55,10 +55,16 @@ export interface QuestionWithAnswer extends Question {
   presence: Presence | null;
 }
 
+export type AnswerTimeline = {
+  video_offset_seconds: number;
+  words: [string, number, number][];
+};
+
 export interface PresenceDeliveryInput {
   raw_transcript: string;
   speaking_seconds: number | null;
   answer_seconds: number;
+  timeline?: AnswerTimeline;
 }
 
 export interface DeliverySummary {

@@ -109,7 +109,10 @@ def _load_detail(db: Session, interview_id: int) -> InterviewDetail:
         (f for f in (current.follow_ups if current else []) if f.answer_text is None), None
     )
     feedback = (
-        FeedbackReport.model_validate(interview.feedback) if interview.feedback else None
+        interview_service.feedback_with_highlight_times(
+            FeedbackReport.model_validate(interview.feedback), interview.questions,
+        )
+        if interview.feedback else None
     )
     return InterviewDetail(
         id=interview.id,
@@ -249,17 +252,19 @@ def submit_answer(
         measure_turn(payload.follow_up_id, voice.raw_transcript, voice.speaking_seconds, voice.answer_seconds)
         if voice is not None else None
     )
+    timeline = voice.timeline.model_dump(mode="json") if voice is not None and voice.timeline is not None else None
     try:
         if payload.follow_up_id is None:
             answer = interview_service.save_answer(
-                db, interview.id, payload.question_id, payload.answer_text, delivery=delivery
+                db, interview.id, payload.question_id, payload.answer_text, delivery=delivery, timeline=timeline
             )
             saved = TypedAnswerReturn(
                 id=answer.id, question_id=answer.interview_question_id, answer_text=answer.answer_text
             )
         else:
             follow_up = interview_service.save_follow_up_answer(
-                db, interview.id, payload.question_id, payload.follow_up_id, payload.answer_text, delivery=delivery
+                db, interview.id, payload.question_id, payload.follow_up_id, payload.answer_text,
+                delivery=delivery, timeline=timeline,
             )
             saved = TypedAnswerReturn(
                 id=follow_up.id,
