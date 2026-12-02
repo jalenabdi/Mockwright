@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DeliverySummary } from "./api";
-import { fillerNote } from "./presence";
+import { fillerNote, fillerRating } from "./presence";
 
 const NORMS = {
   filler_typical_max_per_100_words: 3.636364,
@@ -16,18 +16,55 @@ function delivery(overrides: Partial<DeliverySummary> = {}): DeliverySummary {
   };
 }
 
-describe("fillerNote", () => {
-  it("returns null when filler_level is missing", () => {
-    expect(fillerNote(delivery({ filler_total: 3, top_filler: "um" }))).toBeNull();
+describe("fillerRating", () => {
+  it("maps each level to the frozen wording", () => {
+    expect(fillerRating(delivery({ filler_level: "typical" }))).toBe("Good");
+    expect(fillerRating(delivery({ filler_level: "above_typical" }))).toBe("Acceptable");
+    expect(fillerRating(delivery({ filler_level: "high" }))).toBe("Room to improve");
   });
 
-  it("returns null when filler_level is null", () => {
-    expect(fillerNote(delivery({ filler_level: null, filler_total: 3 }))).toBeNull();
+  it("returns null when filler_level is missing or null", () => {
+    expect(fillerRating(delivery({ filler_total: 3, top_filler: "um" }))).toBeNull();
+    expect(fillerRating(delivery({ filler_level: null, filler_total: 3 }))).toBeNull();
+  });
+});
+
+describe("fillerNote", () => {
+  it("returns null when there are no words", () => {
+    expect(fillerNote(delivery({ words: 0, filler_level: "typical" }))).toBeNull();
+  });
+
+  it("reports count without a rating when filler_level is missing", () => {
+    expect(fillerNote(delivery({ filler_total: 3, top_filler: "um" }))).toBe(
+      "Filler words: 3 in 100 words. Too short to rate.",
+    );
+  });
+
+  it("uses singular word when N or W is 1", () => {
+    expect(fillerNote(delivery({
+      words: 1, filler_level: null, filler_total: 1,
+    }))).toBe("Filler words: 1 in 1 word. Too short to rate.");
+    expect(fillerNote(delivery({
+      filler_level: "typical", words: 50, filler_total: 1,
+    }))).toBe(
+      "Filler words: Good. 1 in 50 words, within the normal range for natural speech.",
+    );
   });
 
   it("describes typical fillers", () => {
     expect(fillerNote(delivery({ filler_level: "typical", ...NORMS }))).toBe(
-      "Filler words: in the normal range for natural speech.",
+      "Filler words: Good. 0 in 100 words, within the normal range for natural speech.",
+    );
+  });
+
+  it("omits fillers when count is zero and there is no top term", () => {
+    expect(fillerNote(delivery({
+      filler_level: "above_typical",
+      filler_total: 0,
+      top_filler: null,
+      ...NORMS,
+    }))).toBe(
+      "Filler words: Acceptable. 0 in 100 words, a little above typical. A short silent pause works just as well.",
     );
   });
 
@@ -38,7 +75,7 @@ describe("fillerNote", () => {
       top_filler: "um",
       ...NORMS,
     }))).toBe(
-      "Filler words: a few more than usual (5, mostly 'um'). A short silent pause works just as well.",
+      "Filler words: Acceptable. 5 in 100 words (mostly 'um'), a little above typical. A short silent pause works just as well.",
     );
   });
 
@@ -49,7 +86,7 @@ describe("fillerNote", () => {
       top_filler: null,
       ...NORMS,
     }))).toBe(
-      "Filler words: a few more than usual (5). A short silent pause works just as well.",
+      "Filler words: Acceptable. 5 in 100 words, a little above typical. A short silent pause works just as well.",
     );
   });
 
@@ -60,7 +97,7 @@ describe("fillerNote", () => {
       top_filler: "like",
       ...NORMS,
     }))).toBe(
-      "Filler words: noticeably frequent (14, mostly 'like'). Try pausing silently while you think.",
+      "Filler words: Room to improve. 14 in 100 words (mostly 'like'). Try pausing silently while you think.",
     );
   });
 });
