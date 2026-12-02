@@ -49,13 +49,18 @@ _HESITATIONS = {
     term: re.compile(r"\b" + r"\s+".join(term.split()) + r"\b", re.IGNORECASE)
     for term in ("um", "uh", "erm")
 }
-_LIKE = re.compile(
-    r"""(?:^|[.!?]\s*|,\s*)["'“‘(]*(?P<filler>like)\b(?=\s*,)""",
-    re.IGNORECASE,
-)
-_YOU_KNOW = re.compile(
-    r"""(?:^|[.!?]\s*|[,;:]\s*)["'“‘(]*(?P<filler>you know)\b"""
-    r"(?=\s*(?:[,.;:!?]|$))",
+_LIKE = re.compile(r"\blike\b", re.IGNORECASE)
+_YOU_KNOW = re.compile(r"\byou know\b", re.IGNORECASE)
+_CLAUSE_BOUNDARY = re.compile(r"""(?:^|[.!?]\s*)["'“‘(]*$""")
+_DASH_BEFORE = re.compile(r"\s[-–—]\s*$")
+_DASH_AFTER = re.compile(r"\s*[-–—](?:\s|$)")
+_COMMA_BEFORE = re.compile(r",\s*$")
+_COMMA_AFTER = re.compile(r"\s*,")
+_TIC_BOUNDARY_BEFORE = re.compile(r"[,;:]\s*$")
+_COORDINATED_VERB = re.compile(r"\s*(?:and|but|or)\b", re.IGNORECASE)
+_OBJECT_AFTER_PARENTHETICAL = re.compile(
+    r"\s*,\s*[^,.!?]+\s*,\s*"
+    r"(?:a|an|the|that|what|which|whose|my|your|his|her|its|our|their)\b",
     re.IGNORECASE,
 )
 _COUNTED_FILLERS = frozenset((*_HESITATIONS, "like", "you know"))
@@ -99,14 +104,42 @@ def strip_disfluencies(text: str) -> str:
     return "".join(pieces)
 
 
+def _count_like(raw_transcript: str) -> int:
+    count = 0
+    for match in _LIKE.finditer(raw_transcript):
+        before, after = raw_transcript[:match.start()], raw_transcript[match.end():]
+        dash_delimited = _DASH_BEFORE.search(before) and _DASH_AFTER.match(after)
+        comma_delimited = _COMMA_BEFORE.search(before) and _COMMA_AFTER.match(after)
+        sentence_initial = _CLAUSE_BOUNDARY.search(before)
+        comma_after = _COMMA_AFTER.match(after)
+        initial_interjection = (
+            sentence_initial
+            and comma_after
+            and not _COORDINATED_VERB.match(after[comma_after.end():])
+        )
+        count += bool(dash_delimited or comma_delimited or initial_interjection)
+    return count
+
+
+def _count_you_know(raw_transcript: str) -> int:
+    count = 0
+    for match in _YOU_KNOW.finditer(raw_transcript):
+        before, after = raw_transcript[:match.start()], raw_transcript[match.end():]
+        starts_clause = _CLAUSE_BOUNDARY.search(before) or _TIC_BOUNDARY_BEFORE.search(before)
+        ends_as_parenthetical = not after.strip() or re.match(r"\s*[,.;:!?]", after)
+        has_delayed_object = _OBJECT_AFTER_PARENTHETICAL.match(after)
+        count += bool(starts_clause and ends_as_parenthetical and not has_delayed_object)
+    return count
+
+
 def count_fillers(raw_transcript: str) -> dict[str, int]:
     """Count only clear hesitation sounds and discourse-marker uses."""
     fillers = {
         term: len(pattern.findall(raw_transcript))
         for term, pattern in _HESITATIONS.items()
     }
-    fillers["like"] = len(_LIKE.findall(raw_transcript))
-    fillers["you know"] = len(_YOU_KNOW.findall(raw_transcript))
+    fillers["like"] = _count_like(raw_transcript)
+    fillers["you know"] = _count_you_know(raw_transcript)
     return {term: count for term, count in fillers.items() if count}
 
 
