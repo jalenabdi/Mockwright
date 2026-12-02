@@ -40,6 +40,7 @@ const AnswerVideo = forwardRef<AnswerVideoHandle, {
   const [error, setError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
+  const [needsTap, setNeedsTap] = useState(false);
 
   function applyPendingSeek() {
     const video = videoRef.current;
@@ -47,7 +48,11 @@ const AnswerVideo = forwardRef<AnswerVideoHandle, {
     if (!video || target === null || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
     pendingSeekRef.current = null;
     video.currentTime = target;
-    void video.play().catch(() => undefined);
+    video.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    setNeedsTap(false);
+    // Browsers such as iOS Safari block play() once the click's user gesture has
+    // passed (the video loaded asynchronously). Stay paused at the moment instead.
+    video.play().catch(() => setNeedsTap(true));
   }
 
   useImperativeHandle(ref, () => ({
@@ -87,23 +92,31 @@ const AnswerVideo = forwardRef<AnswerVideoHandle, {
 
   if (error) return <p className="mb-5 text-[14px] text-muted">{error}</p>;
   return (
-    <div className="mb-5 aspect-[4/3] w-full max-w-[480px] overflow-hidden rounded-2xl border border-line bg-panel">
-      {url ? (
-        <video
-          ref={videoRef}
-          src={url}
-          controls
-          playsInline
-          preload="metadata"
-          onLoadedMetadata={applyPendingSeek}
-          onError={() => setError(VIDEO_LOAD_ERROR)}
-          className="size-full object-cover"
-          aria-label="Your recorded answer"
-        />
-      ) : (
-        <div className="flex size-full items-center justify-center">
-          <Spinner className="size-5" />
-        </div>
+    <div className="mb-5 w-full max-w-[480px]">
+      <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl border border-line bg-panel">
+        {url ? (
+          <video
+            ref={videoRef}
+            src={url}
+            controls
+            playsInline
+            preload="metadata"
+            onLoadedMetadata={applyPendingSeek}
+            onPlay={() => setNeedsTap(false)}
+            onError={() => setError(VIDEO_LOAD_ERROR)}
+            className="size-full object-cover"
+            aria-label="Your recorded answer"
+          />
+        ) : (
+          <div className="flex size-full items-center justify-center">
+            <Spinner className="size-5" />
+          </div>
+        )}
+      </div>
+      {needsTap && (
+        <p role="status" className="mt-2 text-[13px] text-muted">
+          Press play to watch from this moment.
+        </p>
       )}
     </div>
   );
