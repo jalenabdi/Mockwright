@@ -1,4 +1,6 @@
 import json
+from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 
@@ -70,11 +72,19 @@ def feedback_generator(client):
 
 
 @pytest.fixture
-def completed_interview(start_interview, answer_current):
-    interview = start_interview()
-    for n in range(1, 6):
-        interview, _ = answer_current(interview, text=f"Answer number {n}")
-    return interview
+def complete_interview(start_interview, answer_current):
+    def complete():
+        interview = start_interview()
+        for n in range(1, 6):
+            interview, _ = answer_current(interview, text=f"Answer number {n}")
+        return interview
+
+    return complete
+
+
+@pytest.fixture
+def completed_interview(complete_interview, feedback_generator):
+    return complete_interview()
 
 
 def test_presence_does_not_change_scoring_input_or_report(
@@ -95,7 +105,7 @@ def test_presence_does_not_change_scoring_input_or_report(
             assert response.status_code == 201, response.text
             question = response.json()["next_question"]
         response = client.post(f"{url}/feedback", headers=auth_headers)
-        assert response.status_code == 201, response.text
+        assert response.status_code == 200, response.text
         reports.append(client.get(url, headers=auth_headers).json()["feedback"])
 
     legacy, with_presence = feedback_generator.calls
@@ -114,19 +124,124 @@ def test_feedback_is_refused_until_every_question_is_answered(client, auth_heade
 def test_completed_interview_gets_one_saved_report(client, auth_headers, completed_interview, feedback_generator):
     url = f"/interviews/{completed_interview['id']}/feedback"
 
-    created = client.post(url, headers=auth_headers)
-    assert created.status_code == 201
-    assert created.json()["total_score"] == 82
+    saved = client.get(url, headers=auth_headers)
+    assert saved.status_code == 200
+    assert saved.json()["total_score"] == 82
 
     _, turns = feedback_generator.calls[0]
     assert [t.answer for t in turns] == [f"Answer number {n}" for n in range(1, 6)]
 
     repeated = client.post(url, headers=auth_headers)
     assert repeated.status_code == 200
-    assert repeated.json() == created.json()
+    assert repeated.json() == saved.json()
     assert len(feedback_generator.calls) == 1
 
+
+def test_feedback_starts_after_the_last_follow_up(
+    client, auth_headers, start_interview, answer_current, question_generator, feedback_generator,
+):
+    interview = start_interview()
+    for _ in range(4):
+        interview, _ = answer_current(interview)
+    question_generator.follow_ups = ["What was the result?"]
+    _, main = answer_current(interview)
+    assert feedback_generator.calls == []
+
+    url = f"/interviews/{interview['id']}"
+    response = client.post(f"{url}/answers", headers=auth_headers, json={
+        "question_id": main["answer"]["question_id"],
+        "follow_up_id": main["follow_up"]["id"],
+        "answer_text": "The migration finished ahead of schedule.",
+    })
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "completed"
+    assert client.get(f"{url}/feedback", headers=auth_headers).status_code == 200
+    assert len(feedback_generator.calls) == 1
+
+
+def test_post_joins_in_flight_background_feedback(
+    client, auth_headers, start_interview, answer_current, feedback_generator, monkeypatch,
+):
+    from backend.app.services import feedback_jobs
+
+    generating = Event()
+    waiting = Event()
+    release = Event()
+    generate = feedback_generator.generate
+
+    class ObservedFuture(Future):
+        def result(self, timeout=None):
+            waiting.set()
+            return super().result(timeout)
+
+    def generate_when_released(context, turns):
+        generating.set()
+        assert release.wait(timeout=5)
+        return generate(context, turns)
+
+    monkeypatch.setattr(feedback_jobs, "Future", ObservedFuture)
+    monkeypatch.setattr(feedback_generator, "generate", generate_when_released)
+
+    interview = start_interview()
+    for _ in range(4):
+        interview, _ = answer_current(interview)
+    url = f"/interviews/{interview['id']}/feedback"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        completion = pool.submit(answer_current, interview)
+        try:
+            assert generating.wait(timeout=5)
+            posted = pool.submit(client.post, url, headers=auth_headers)
+            assert waiting.wait(timeout=5)
+            assert not posted.done()
+        finally:
+            release.set()
+
+        _, last_answer = completion.result(timeout=5)
+        response = posted.result(timeout=5)
+
+    assert last_answer["status"] == "completed"
+    saved = client.get(url, headers=auth_headers)
+    assert response.status_code == saved.status_code == 200
+    assert response.json() == saved.json() == REPORT.model_dump()
+    assert len(feedback_generator.calls) == 1
+
+
+def test_post_can_generate_after_background_failure(client, auth_headers, complete_interview, feedback_generator, caplog):
+    feedback_generator.result = FeedbackGenerationError("bad data")
+    interview = complete_interview()
+    url = f"/interviews/{interview['id']}/feedback"
+
+    assert len(feedback_generator.calls) == 1
+    assert client.get(url, headers=auth_headers).status_code == 404
+    assert f"Feedback generation failed for interview {interview['id']}: bad data" in caplog.text
+
+    feedback_generator.result = REPORT
+    created = client.post(url, headers=auth_headers)
+
+    assert created.status_code == 201
+    assert len(feedback_generator.calls) == 2
     assert client.get(url, headers=auth_headers).json() == created.json()
+
+
+def test_feedback_returns_the_report_saved_by_a_competing_process(
+    client, auth_headers, complete_interview, feedback_generator, session_factory, monkeypatch,
+):
+    feedback_generator.result = FeedbackGenerationError("bad data")
+    interview = complete_interview()
+    url = f"/interviews/{interview['id']}/feedback"
+
+    def generate(context, turns):
+        with session_factory() as db:
+            db.add(Feedback(interview_id=interview["id"], **REPORT.model_dump(mode="json")))
+            db.commit()
+        return REPORT.model_copy(update={"next_step": "Losing result."})
+
+    monkeypatch.setattr(feedback_generator, "generate", generate)
+    response = client.post(url, headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json() == REPORT.model_dump()
 
 
 def test_saved_report_keeps_a_grade_for_each_question(client, auth_headers, completed_interview, feedback_generator):
@@ -203,18 +318,17 @@ def test_feedback_resolves_highlights_on_every_response_without_saving_timestamp
     first_follow_up = submit(main["follow_up"]["id"], None)
     second_follow_up = submit(first_follow_up["follow_up"]["id"], 42.16)
     interview = {**interview, "current_question": second_follow_up["next_question"]}
-    for n in range(2, 6):
-        interview, _ = answer_current(interview, text=f"Answer number {n}")
-
     report = REPORT.model_copy(deep=True)
     report.question_grades[0].highlights = [
         AnswerHighlight(kind="strength", quote="We shipped", note="You explained the outcome.", part=part)
         for part in range(3)
     ]
     feedback_generator.result = report
+    for n in range(2, 6):
+        interview, _ = answer_current(interview, text=f"Answer number {n}")
 
     created = client.post(f"{url}/feedback", headers=auth_headers)
-    assert created.status_code == 201
+    assert created.status_code == 200
     grades = created.json()["question_grades"]
     assert [highlight["start_seconds"] for highlight in grades[0]["highlights"]] == [2.8, None, 42.6]
     assert grades[1]["highlights"][0]["start_seconds"] is None
@@ -237,10 +351,11 @@ def test_feedback_resolves_highlights_on_every_response_without_saving_timestamp
     [(FeedbackGenerationError("bad data"), 502), (FeedbackUnavailableError("no key"), 503)],
 )
 def test_generator_failure_gives_controlled_error_and_saves_nothing(
-    client, auth_headers, completed_interview, feedback_generator, error, expected_status
+    client, auth_headers, complete_interview, feedback_generator, error, expected_status
 ):
     feedback_generator.result = error
-    url = f"/interviews/{completed_interview['id']}/feedback"
+    interview = complete_interview()
+    url = f"/interviews/{interview['id']}/feedback"
 
     response = client.post(url, headers=auth_headers)
 
@@ -414,7 +529,7 @@ def test_feedback_scores_each_question_with_its_follow_ups(
     for n in range(2, 6):
         interview, _ = answer_current(interview, text=f"Answer number {n}")
 
-    assert client.post(f"/interviews/{interview['id']}/feedback", headers=auth_headers).status_code == 201
+    assert client.post(f"/interviews/{interview['id']}/feedback", headers=auth_headers).status_code == 200
     turns = feedback_generator.calls[0][1]
     assert len(turns) == 5
     assert turns[0].follow_ups == (Turn(question="What was the result?", answer="Imports got 3x faster."),)
@@ -709,7 +824,7 @@ def test_feedback_deadline_caps_attempts_across_models(monkeypatch, late_success
 
 
 def test_feedback_failure_logs_model_status_and_a_truncated_redacted_message(
-    client, auth_headers, completed_interview, monkeypatch, caplog,
+    client, auth_headers, complete_interview, monkeypatch, caplog,
 ):
     from backend.app.services import gemini
 
@@ -728,7 +843,7 @@ def test_feedback_failure_logs_model_status_and_a_truncated_redacted_message(
 
     generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=Models()), model=get_settings().gemini_model)
     app.dependency_overrides[get_feedback_generator] = lambda: generator
-    interview_id = completed_interview["id"]
+    interview_id = complete_interview()["id"]
     response = client.post(f"/interviews/{interview_id}/feedback", headers=auth_headers)
 
     assert response.status_code == 502
