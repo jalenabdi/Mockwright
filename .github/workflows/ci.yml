@@ -58,3 +58,7 @@ jobs:
         run: npm test
       - name: Type check and build
         run: npm run build
+      - name: Worker deep-link smoke test
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: node --test worker-navigation.smoke.mjs

@@ -9,6 +9,8 @@ def login(client, email="ada@example.com", password="correct-horse"):
 def test_register_creates_account_with_normalized_email(client):
     response = register(client, email="  Ada@Example.COM ")
     assert response.status_code == 201
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Pragma"] == "no-cache"
     account = response.json()
     assert account["email"] == "ada@example.com"
     assert "password" not in response.text
@@ -33,7 +35,11 @@ def test_register_rejects_short_password_and_bad_email(client):
 
 def test_login_returns_bearer_token_that_identifies_the_user(client):
     register(client)
-    token = login(client, email="ADA@example.com").json()["access_token"]
+    response = login(client, email="ADA@example.com")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Pragma"] == "no-cache"
+    token = response.json()["access_token"]
 
     me = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200

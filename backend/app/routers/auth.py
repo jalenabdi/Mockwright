@@ -3,7 +3,7 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -26,9 +26,12 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 INCORRECT_CREDENTIALS_DETAIL = "Incorrect email or password"
 DUPLICATE_EMAIL_DETAIL = "An account with this email already exists."
 
+# RFC 6749 §5.1
+TOKEN_RESPONSE_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+
 
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
+def register(payload: RegisterRequest, db: DbSession, response: Response) -> RegisterResponse:
     """Create an account. Passwords are stored only as Argon2 hashes."""
     if db.scalar(select(User.id).where(User.email == payload.email)) is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_EMAIL_DETAIL)
@@ -42,6 +45,7 @@ def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_EMAIL_DETAIL)
     db.refresh(user)
+    response.headers.update(TOKEN_RESPONSE_HEADERS)
     return RegisterResponse(
         id=user.id,
         email=user.email,
@@ -54,6 +58,7 @@ def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
 def login_for_access_token(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     db: DbSession,
+    response: Response,
 ) -> Token:
     """Verify email/password and return a signed JWT.
 
@@ -86,6 +91,7 @@ def login_for_access_token(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    response.headers.update(TOKEN_RESPONSE_HEADERS)
     return Token(access_token=create_access_token(subject=str(user.id)), token_type="bearer")
 
 
