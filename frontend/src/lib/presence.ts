@@ -55,7 +55,8 @@ function countInWordsPhrase(filler_total: number, words: number): string {
   return `${filler_total} in ${words} ${wordsLabel(words)}`;
 }
 
-export function fillerNote(delivery: DeliverySummary): string | null {
+export function fillerNote(delivery: DeliverySummary | null | undefined): string | null {
+  if (delivery == null) return null;
   const { filler_total, filler_level, top_filler, words } = delivery;
   if (words <= 0) return null;
   if (filler_level == null) {

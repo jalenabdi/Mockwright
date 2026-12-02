@@ -30,6 +30,11 @@ describe("fillerRating", () => {
 });
 
 describe("fillerNote", () => {
+  it("returns null when delivery is null or undefined", () => {
+    expect(fillerNote(null)).toBeNull();
+    expect(fillerNote(undefined)).toBeNull();
+  });
+
   it("returns null when there are no words", () => {
     expect(fillerNote(delivery({ words: 0, filler_level: "typical" }))).toBeNull();
   });
@@ -57,11 +62,11 @@ describe("fillerNote", () => {
     );
   });
 
-  it("omits fillers when count is zero and there is no top term", () => {
+  it("omits the mostly phrase when filler count is zero even with a top term", () => {
     expect(fillerNote(delivery({
       filler_level: "above_typical",
       filler_total: 0,
-      top_filler: null,
+      top_filler: "um",
       ...NORMS,
     }))).toBe(
       "Filler words: Acceptable. 0 in 100 words, a little above typical. A short silent pause works just as well.",

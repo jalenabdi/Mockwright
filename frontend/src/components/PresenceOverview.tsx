@@ -19,7 +19,7 @@ function MetricTile({
   return (
     <div className={`min-w-0 rounded-2xl border border-line bg-panel-2 p-4 sm:p-5${secondary ? " text-muted" : ""}`}>
       <h3 className="text-sm font-semibold text-muted">{title}</h3>
-      <p className={`mt-2 font-bold tracking-tight tabular-nums${secondary ? "text-base" : "text-2xl"}`}>{value}</p>
+      <p className={`mt-2 font-bold tracking-tight tabular-nums ${secondary ? "text-base" : "text-2xl"}`}>{value}</p>
       <div className="mt-2 space-y-1 text-sm leading-relaxed text-muted">{children}</div>
     </div>
   );
