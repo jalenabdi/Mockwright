@@ -378,6 +378,25 @@ def test_gemini_feedback_rejects_incomplete_or_invalid_question_grades(grades):
     generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=models), model="m")
     with pytest.raises(FeedbackGenerationError):
         generator.generate(CONTEXT, TWO_TURNS)
+    assert len(models.requests) == 2
+
+
+def test_gemini_feedback_retries_invalid_report_on_the_same_model():
+    responses = iter([
+        _scores(question_grades=[_grade(1, 80, "Good.")]),
+        _scores(question_grades=[_grade(1, 80, "Good."), _grade(2, 20, "Thin.")]),
+    ])
+    calls = []
+
+    def generate_content(*, model, contents, config):
+        calls.append(model)
+        return SimpleNamespace(parsed=next(responses), text=None)
+
+    models = SimpleNamespace(generate_content=generate_content)
+    generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=models), model="primary")
+
+    assert [grade.score for grade in generator.generate(CONTEXT, TWO_TURNS).question_grades] == [80, 20]
+    assert calls == ["primary", "primary"]
 
 
 def test_feedback_scores_each_question_with_its_follow_ups(
@@ -612,7 +631,7 @@ def test_feedback_uses_dedicated_model_then_existing_fallback_chain(monkeypatch)
     monkeypatch.setattr(
         gemini,
         "get_settings",
-        lambda: SimpleNamespace(gemini_api_key="", gemini_fallback_models=("backup",)),
+        lambda: SimpleNamespace(gemini_api_key="", gemini_fallback_models=("feedback-primary", "backup")),
     )
 
     class Models:
@@ -628,10 +647,10 @@ def test_feedback_uses_dedicated_model_then_existing_fallback_chain(monkeypatch)
     generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=models))
 
     assert generator.generate(CONTEXT, TURNS).total_score == 60
-    assert models.calls == ["feedback-primary"] * 3 + ["backup"]
+    assert models.calls == ["feedback-primary"] * 2 + ["backup"]
 
 
-def test_feedback_retries_three_times_per_model_with_a_45_second_timeout(monkeypatch):
+def test_feedback_retries_twice_per_model_with_a_30_second_timeout(monkeypatch):
     from backend.app.services import gemini
 
     monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
@@ -652,8 +671,41 @@ def test_feedback_retries_three_times_per_model_with_a_45_second_timeout(monkeyp
     models = Models()
     generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=models), model="primary")
     assert generator.generate(CONTEXT, TURNS).total_score == 60
-    assert models.calls == [("primary", 45_000)] * 3 + [("backup", 45_000)]
-    assert delays == [0.5, 1.0]
+    assert models.calls == [("primary", 30_000)] * 2 + [("backup", 30_000)]
+    assert delays == [0.5]
+
+
+@pytest.mark.parametrize("late_success", [False, True])
+def test_feedback_deadline_caps_attempts_across_models(monkeypatch, late_success):
+    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+        gemini_api_key="", gemini_fallback_models=("backup", "last"),
+    ))
+    now = 100.0
+    calls = []
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(gemini, "monotonic", lambda: now, raising=False)
+    monkeypatch.setattr(gemini, "sleep", advance)
+
+    def generate_content(*, model, contents, config):
+        timeout = config.http_options.timeout
+        calls.append((model, timeout))
+        advance(25 if len(calls) == 1 else timeout / 1_000)
+        if model == "backup" and late_success:
+            return SimpleNamespace(parsed=_scores(), text=None)
+        raise TimeoutError()
+
+    models = SimpleNamespace(generate_content=generate_content)
+    generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=models), model="primary")
+
+    with pytest.raises(FeedbackGenerationError, match="deadline"):
+        generator.generate(CONTEXT, TURNS)
+
+    assert calls == [("primary", 30_000), ("primary", 30_000), ("backup", 4_500)]
+    assert now == 160.0
 
 
 def test_feedback_failure_logs_model_status_and_a_truncated_redacted_message(
@@ -692,7 +744,7 @@ def test_feedback_retries_when_gemini_error_message_is_not_a_string(monkeypatch,
 
     api_key = "fake-key-in-a-structured-message"
     monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
-        gemini_api_key=api_key, gemini_fallback_models=(),
+        gemini_api_key=api_key, gemini_fallback_models=("backup",),
     ))
     monkeypatch.setattr(gemini, "sleep", lambda _: None)
     responses = iter([
