@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { AnswerHighlight } from "../lib/api";
 import { highlightSegments } from "../lib/highlightSegments";
+import { formatTimestamp } from "../lib/recordingSeek";
 
 const kindStyles: Record<AnswerHighlight["kind"], {
   label: string;
@@ -32,9 +33,11 @@ function shortenQuote(quote: string): string {
 export function AnswerHighlights({
   text,
   highlights,
+  onSeek,
 }: {
   text: string;
   highlights: AnswerHighlight[];
+  onSeek?: (startSeconds: number) => void;
 }) {
   const segments = useMemo(() => highlightSegments(text, highlights), [text, highlights]);
   const matched = segments.filter((segment) => segment.highlight !== undefined);
@@ -50,14 +53,34 @@ export function AnswerHighlights({
     return <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-fg/85">{text}</p>;
   }
 
+  function emphasiseMark(highlightIndex: number) {
+    setEmphasised(highlightIndex);
+    if (emphasisTimer.current) clearTimeout(emphasisTimer.current);
+    emphasisTimer.current = setTimeout(() => setEmphasised(null), 1400);
+  }
+
   function showMark(highlightIndex: number) {
     const mark = marks.current.get(highlightIndex);
     if (!mark) return;
     mark.scrollIntoView({ behavior: "smooth", block: "center" });
     mark.focus({ preventScroll: true });
-    setEmphasised(highlightIndex);
-    if (emphasisTimer.current) clearTimeout(emphasisTimer.current);
-    emphasisTimer.current = setTimeout(() => setEmphasised(null), 1400);
+    emphasiseMark(highlightIndex);
+  }
+
+  function timedStart(highlight: AnswerHighlight): number | null {
+    return onSeek && typeof highlight.start_seconds === "number" && Number.isFinite(highlight.start_seconds)
+      ? highlight.start_seconds
+      : null;
+  }
+
+  function activateHighlight(highlight: AnswerHighlight, highlightIndex: number) {
+    const startSeconds = timedStart(highlight);
+    if (startSeconds === null) {
+      showMark(highlightIndex);
+      return;
+    }
+    emphasiseMark(highlightIndex);
+    onSeek?.(startSeconds);
   }
 
   return (
@@ -66,6 +89,8 @@ export function AnswerHighlights({
         {segments.map((segment, index) => {
           if (!segment.highlight) return <span key={index}>{segment.text}</span>;
           const style = kindStyles[segment.highlight.kind];
+          const startSeconds = timedStart(segment.highlight);
+          const timestamp = startSeconds === null ? null : formatTimestamp(startSeconds);
           return (
             <mark
               key={index}
@@ -74,9 +99,20 @@ export function AnswerHighlights({
                 else marks.current.delete(segment.highlightIndex);
               }}
               tabIndex={0}
+              role={timestamp ? "button" : undefined}
               title={segment.highlight.note}
-              aria-label={`${style.label}: ${segment.highlight.note}`}
+              aria-label={timestamp
+                ? `Jump to ${timestamp} in the recording: ${segment.highlight.note}`
+                : `${style.label}: ${segment.highlight.note}`}
+              onClick={timestamp ? () => activateHighlight(segment.highlight, segment.highlightIndex) : undefined}
+              onKeyDown={timestamp ? (event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                activateHighlight(segment.highlight, segment.highlightIndex);
+              } : undefined}
               className={`box-decoration-clone border-l-2 px-0.5 transition-shadow ${style.mark} ${
+                timestamp ? "cursor-pointer" : ""
+              } ${
                 emphasised === segment.highlightIndex ? "ring-2 ring-white/70 ring-offset-2 ring-offset-ink" : ""
               }`}
             >
@@ -89,14 +125,23 @@ export function AnswerHighlights({
         {matched.map((segment) => {
           const highlight = segment.highlight;
           const style = kindStyles[highlight.kind];
+          const startSeconds = timedStart(highlight);
+          const timestamp = startSeconds === null ? null : formatTimestamp(startSeconds);
           return (
             <li key={segment.highlightIndex}>
               <button
                 type="button"
-                onClick={() => showMark(segment.highlightIndex)}
+                onClick={() => activateHighlight(highlight, segment.highlightIndex)}
                 className={`w-full min-w-0 border-l-2 py-1 pl-3 text-left ${style.marker}`}
               >
-                <span className="block text-[12px] font-semibold uppercase tracking-wide text-muted">{style.label}</span>
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] font-semibold uppercase tracking-wide text-muted">
+                  <span>{style.label}</span>
+                  {timestamp && (
+                    <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[11px] normal-case tracking-normal text-fg/85">
+                      ▶ {timestamp}
+                    </span>
+                  )}
+                </span>
                 <span className="mt-0.5 block break-words text-[13px] text-faint">“{shortenQuote(highlight.quote)}”</span>
                 <span className="mt-1 block break-words text-[14px] leading-relaxed text-fg/85">{highlight.note}</span>
               </button>

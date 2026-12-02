@@ -98,6 +98,9 @@ export interface QuestionGrade {
   question_number: number;
   score: number;
   comment: string;
+  went_well?: string;
+  missing?: string;
+  how_to_improve?: string;
   highlights?: AnswerHighlight[];
 }
 
@@ -107,6 +110,7 @@ export type AnswerHighlight = {
   note: string;
   /** 0 for the main answer, or n for the nth follow-up answer. */
   part: number;
+  start_seconds?: number | null;
 };
 
 export interface InterviewSummary {

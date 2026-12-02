@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useParams } from "react-router";
 
 import { AppHeader } from "../components/AppHeader";
@@ -10,6 +10,7 @@ import { api, ApiError, type DeliverySummary, type FeedbackReport, type FollowUp
 import { FullPageSpinner } from "../lib/auth";
 import { formatDate, levelLabel, usePageTitle } from "../lib/format";
 import { questionPresenceNotes } from "../lib/presence";
+import { recordingSeekTarget } from "../lib/recordingSeek";
 
 function ListCard({ title, items }: { title: string; items: string[] }) {
   return (
@@ -26,13 +27,35 @@ function ListCard({ title, items }: { title: string; items: string[] }) {
 
 const VIDEO_LOAD_ERROR = "Couldn’t load the video for this answer.";
 
+type AnswerVideoHandle = {
+  seek: (startSeconds: number) => void;
+};
+
 /** Loads an answer's video only when its row is opened. */
-function AnswerVideo({ interviewId, questionId }: {
+const AnswerVideo = forwardRef<AnswerVideoHandle, {
   interviewId: number;
   questionId: number;
-}) {
+}>(function AnswerVideo({ interviewId, questionId }, ref) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
+
+  function applyPendingSeek() {
+    const video = videoRef.current;
+    const target = pendingSeekRef.current;
+    if (!video || target === null || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
+    pendingSeekRef.current = null;
+    video.currentTime = target;
+    void video.play().catch(() => undefined);
+  }
+
+  useImperativeHandle(ref, () => ({
+    seek(startSeconds: number) {
+      pendingSeekRef.current = recordingSeekTarget(startSeconds);
+      applyPendingSeek();
+    },
+  }));
 
   useEffect(() => {
     let objectUrl: string | null = null;
@@ -67,10 +90,12 @@ function AnswerVideo({ interviewId, questionId }: {
     <div className="mb-5 aspect-[4/3] w-full max-w-[480px] overflow-hidden rounded-2xl border border-line bg-panel">
       {url ? (
         <video
+          ref={videoRef}
           src={url}
           controls
           playsInline
           preload="metadata"
+          onLoadedMetadata={applyPendingSeek}
           onError={() => setError(VIDEO_LOAD_ERROR)}
           className="size-full object-cover"
           aria-label="Your recorded answer"
@@ -82,7 +107,7 @@ function AnswerVideo({ interviewId, questionId }: {
       )}
     </div>
   );
-}
+});
 
 function PresenceNotes({ delivery }: { delivery: DeliverySummary | null | undefined }) {
   const notes = delivery ? questionPresenceNotes(delivery) : [];
@@ -94,6 +119,36 @@ function PresenceNotes({ delivery }: { delivery: DeliverySummary | null | undefi
       <ul className="space-y-1 text-[14px] leading-relaxed text-muted">
         {notes.map((note) => <li key={note}>{note}</li>)}
       </ul>
+    </section>
+  );
+}
+
+function QuestionSummary({ grade }: { grade: QuestionGrade }) {
+  const lines = [
+    ["What went well", grade.went_well],
+    ["What was missing", grade.missing],
+    ["How to improve", grade.how_to_improve],
+  ].filter((line): line is [string, string] => Boolean(line[1]?.trim()));
+
+  if (!lines.length) return null;
+
+  const lowScore = grade.score < 60;
+  return (
+    <section
+      className={`mt-4 rounded-r-xl border-l-2 px-4 py-3 ${
+        lowScore ? "border-amber-400/70 bg-amber-400/[0.06]" : "border-line bg-panel"
+      }`}
+      aria-label="Summary"
+    >
+      <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted">Summary</h3>
+      <dl className="space-y-2 text-[14px] leading-relaxed">
+        {lines.map(([label, text]) => (
+          <div key={label} className="grid gap-0.5 sm:grid-cols-[120px_1fr] sm:gap-3">
+            <dt className="font-semibold text-fg/85">{label}</dt>
+            <dd className="min-w-0 break-words text-muted">{text}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }
@@ -124,6 +179,17 @@ function AnswerRow({
   const id = `answer-${order}`;
   const recordingId = `${id}-recording`;
   const highlights = grade?.highlights ?? [];
+  const deductionCount = grade && grade.score < 60
+    ? highlights.filter((highlight) => highlight.kind === "deduction").length
+    : 0;
+  const videoRef = useRef<AnswerVideoHandle | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!recordingOpen || pendingSeekRef.current === null || !videoRef.current) return;
+    videoRef.current.seek(pendingSeekRef.current);
+    pendingSeekRef.current = null;
+  }, [recordingOpen]);
 
   function toggleAnswer() {
     if (open) {
@@ -136,6 +202,15 @@ function AnswerRow({
     setRecordingOpen(!recordingOpen);
   }
 
+  function seekRecording(startSeconds: number) {
+    if (recordingOpen && videoRef.current) {
+      videoRef.current.seek(startSeconds);
+      return;
+    }
+    pendingSeekRef.current = startSeconds;
+    setRecordingOpen(true);
+  }
+
   return (
     <li className="border-t border-line">
       <button
@@ -143,12 +218,21 @@ function AnswerRow({
         onClick={toggleAnswer}
         aria-expanded={open}
         aria-controls={id}
-        className="flex w-full items-center gap-4 py-6 text-left"
+        className={`flex w-full py-6 text-left ${
+          deductionCount > 0 ? "items-start gap-3 sm:items-center sm:gap-4" : "items-center gap-4"
+        }`}
       >
         <span className="w-4 shrink-0 text-[15px] tabular-nums text-muted">{order}</span>
-        <span className="flex-1 text-[16px] font-semibold leading-snug">{question}</span>
+        <span className={`flex-1 text-[16px] font-semibold leading-snug ${deductionCount > 0 ? "min-w-0" : ""}`}>
+          {question}
+        </span>
         {hasRecording && (
           <span className="hidden shrink-0 rounded-full bg-panel-2 px-2.5 py-1 text-[12px] font-semibold text-muted sm:inline">Video</span>
+        )}
+        {deductionCount > 0 && (
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-400/10 px-2 py-1 text-[11px] font-semibold text-amber-400">
+            {deductionCount} {deductionCount === 1 ? "deduction" : "deductions"}
+          </span>
         )}
         {grade && (
           <span className="shrink-0 text-[15px] font-bold tabular-nums" aria-label={`Score ${grade.score} out of 100`}>
@@ -167,6 +251,7 @@ function AnswerRow({
             <div className="mb-5">
               <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">Why {grade.score}</p>
               <p className="text-[15px] leading-relaxed text-fg/90">{grade.comment}</p>
+              <QuestionSummary grade={grade} />
             </div>
           )}
           <PresenceNotes delivery={delivery} />
@@ -184,7 +269,9 @@ function AnswerRow({
                 {recordingOpen ? "Hide recording" : "Watch recording"}
               </Button>
               <div id={recordingId} hidden={!recordingOpen}>
-                {recordingOpen && <AnswerVideo interviewId={interviewId} questionId={questionId} />}
+                {recordingOpen && (
+                  <AnswerVideo ref={videoRef} interviewId={interviewId} questionId={questionId} />
+                )}
               </div>
             </>
           )}
@@ -197,7 +284,11 @@ function AnswerRow({
             </div>
           )}
           <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">Your answer</p>
-          <AnswerHighlights text={answer ?? "No answer saved."} highlights={highlights.filter((highlight) => highlight.part === 0)} />
+          <AnswerHighlights
+            text={answer ?? "No answer saved."}
+            highlights={highlights.filter((highlight) => highlight.part === 0)}
+            onSeek={hasRecording ? seekRecording : undefined}
+          />
           {followUps.map((f, index) => (
             <div key={f.id} className="mt-5 border-l-2 border-line pl-4">
               <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">Follow-up</p>
@@ -206,6 +297,7 @@ function AnswerRow({
                 <AnswerHighlights
                   text={f.answer_text ?? "No answer saved."}
                   highlights={highlights.filter((highlight) => highlight.part === index + 1)}
+                  onSeek={hasRecording ? seekRecording : undefined}
                 />
               </div>
             </div>
