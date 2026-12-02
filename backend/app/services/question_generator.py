@@ -22,11 +22,11 @@ from math import ceil
 from time import monotonic
 from typing import Any, Protocol
 
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
-from .gemini import REQUEST_TIMEOUT_MS, generate_with_fallback, get_gemini_client, is_retryable
+from .gemini import REQUEST_TIMEOUT_MS, get_gemini_client, is_retryable
 
 logger = logging.getLogger(__name__)
 
@@ -221,10 +221,8 @@ def _clean(text: object) -> str:
     return " ".join(str(text or "").split())
 
 
-# Gemini usually answers in about a second, but now and then a request stalls
-# for 10 s or more. If one hasn't answered by then, send the same request again
-# and use whichever answers first.
-HEDGE_AFTER_SECONDS = 3.0
+# When a request stalls, give the next configured model a chance to answer.
+HEDGE_AFTER_SECONDS = 2.5
 _hedge_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="gemini-question")
 
 
@@ -256,37 +254,37 @@ class GeminiQuestionGenerator:
         return self._client
 
     def _generate(self, contents: str, system_instruction: str, schema: type[BaseModel]) -> Any:
-        """Call Gemini, sending a second copy of the request if the first stalls."""
         deadline = monotonic() + REQUEST_TIMEOUT_MS / 1000
+        models = tuple(dict.fromkeys((self._model, *get_settings().gemini_fallback_models)))
+        return self._hedged_call(
+            models, lambda model: self._call(model, contents, system_instruction, schema, deadline), deadline
+        )
 
-        def request(model: str) -> Any:
-            return self._hedged_call(
-                lambda: self._call(model, contents, system_instruction, schema, deadline), deadline
-            )
-
-        return generate_with_fallback(self._model, request)
-
-    def _hedged_call(self, call: Callable[[], Any], deadline: float) -> Any:
-        _remaining_time(deadline)
-        first = _hedge_pool.submit(call)
-        pending: set[Future[Any]] = {first}
+    def _hedged_call(self, models: Sequence[str], call: Callable[[str], Any], deadline: float) -> Any:
+        remaining_models = iter(models)
+        pending: set[Future[Any]] = {_hedge_pool.submit(call, next(remaining_models))}
+        next_model = next(remaining_models, None)
+        error: BaseException | None = None
         try:
-            done, _ = wait(pending, timeout=min(self._hedge_after, _remaining_time(deadline)))
-            _remaining_time(deadline)
-            if done:
-                return first.result()
-            logger.info("Gemini is slow to answer; sending the request again.")
-            pending.add(_hedge_pool.submit(call))
-            error: BaseException | None = None
             while pending:
-                done, pending = wait(pending, timeout=_remaining_time(deadline), return_when=FIRST_COMPLETED)
+                timeout = _remaining_time(deadline)
+                if next_model is not None and len(pending) == 1:
+                    timeout = min(timeout, self._hedge_after)
+                done, pending = wait(pending, timeout=timeout, return_when=FIRST_COMPLETED)
                 _remaining_time(deadline)
                 for future in done:
                     error = future.exception()
                     if error is None:
                         return future.result()
+                    failure = error.code if isinstance(error, errors.APIError) else type(error).__name__
+                    logger.warning("Gemini question request failed: %s", failure)
                     if not is_retryable(error):
                         raise error
+                if next_model is not None:
+                    if not done:
+                        logger.info("Gemini is slow to answer; hedging with the next model.")
+                    pending.add(_hedge_pool.submit(call, next_model))
+                    next_model = next(remaining_models, None)
             assert error is not None
             raise error
         finally:

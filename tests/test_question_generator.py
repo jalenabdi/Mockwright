@@ -83,9 +83,9 @@ class FakeGeminiModels:
 )
 @pytest.mark.parametrize("follow_up", [False, True])
 def test_interview_generation_uses_fallback_models_in_order(failure, follow_up, monkeypatch):
-    from backend.app.services import gemini
+    from backend.app.services import question_generator
 
-    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+    monkeypatch.setattr(question_generator, "get_settings", lambda: SimpleNamespace(
         gemini_api_key="", gemini_fallback_models=("backup", "last"),
     ))
 
@@ -101,7 +101,8 @@ def test_interview_generation_uses_fallback_models_in_order(failure, follow_up, 
             return SimpleNamespace(parsed=parsed, text=None)
 
     models = Models()
-    generator = GeminiQuestionGenerator(client=SimpleNamespace(models=models), model="primary")
+    # A retryable error must advance even if the hedge timer cannot fire.
+    generator = GeminiQuestionGenerator(client=SimpleNamespace(models=models), model="primary", hedge_after=60)
     if follow_up:
         step = generator.next_step(CONTEXT, ANSWERED, can_follow_up=True, is_last=False)
         assert step.follow_up == "What changed?"
@@ -111,9 +112,9 @@ def test_interview_generation_uses_fallback_models_in_order(failure, follow_up, 
 
 
 def test_gemini_validation_error_does_not_try_fallback_models(caplog, monkeypatch):
-    from backend.app.services import gemini
+    from backend.app.services import question_generator
 
-    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+    monkeypatch.setattr(question_generator, "get_settings", lambda: SimpleNamespace(
         gemini_api_key="", gemini_fallback_models=("backup",),
     ))
 
@@ -129,7 +130,7 @@ def test_gemini_validation_error_does_not_try_fallback_models(caplog, monkeypatc
     resilient = ResilientQuestionGenerator(generator, QuestionBank())
     assert resilient.next_question(CONTEXT, []) in QuestionBank.QUESTIONS
     assert models.calls == ["primary"]
-    assert "primary: 400" in caplog.text
+    assert "400" in caplog.text
 
 
 def test_gemini_generator_sends_settings_and_previous_answers_to_the_model():
@@ -235,33 +236,36 @@ import time  # noqa: E402
 
 
 class StallOnceModels:
-    """The first call hangs (like a stalled Gemini request); later calls answer at once."""
+    """The primary hangs (like a stalled Gemini request); the backup answers at once."""
 
     def __init__(self):
-        self.calls = 0
+        self.calls = []
         self.release = threading.Event()
-        self.lock = threading.Lock()
 
     def generate_content(self, *, model, contents, config):
-        with self.lock:
-            self.calls += 1
-            number = self.calls
-        if number == 1:
+        self.calls.append(model)
+        if model == "m":
             self.release.wait(5)
             return SimpleNamespace(parsed=SimpleNamespace(question="Too late."), text=None)
         return SimpleNamespace(parsed=SimpleNamespace(question="The hedged question?"), text=None)
 
 
-def test_a_stalled_gemini_call_is_hedged_with_a_second_one():
+def test_a_stalled_gemini_call_is_hedged_with_the_next_model(monkeypatch):
+    from backend.app.services import question_generator
+
+    monkeypatch.setattr(question_generator, "get_settings", lambda: SimpleNamespace(
+        gemini_fallback_models=("m", "backup", "backup"),
+    ))
     models = StallOnceModels()
     generator = GeminiQuestionGenerator(client=SimpleNamespace(models=models), model="m", hedge_after=0.05)
     started = time.perf_counter()
 
-    question = generator.next_question(CONTEXT, [])
-
-    models.release.set()
+    try:
+        question = generator.next_question(CONTEXT, [])
+    finally:
+        models.release.set()
     assert question == "The hedged question?"
-    assert models.calls == 2
+    assert models.calls == ["m", "backup"]
     assert time.perf_counter() - started < 2
 
 
@@ -274,9 +278,9 @@ def test_a_fast_gemini_call_is_not_hedged():
 
 @pytest.mark.parametrize("follow_up", [False, True])
 def test_interview_generation_shares_one_deadline_across_fallback_models(monkeypatch, follow_up):
-    from backend.app.services import gemini, question_generator
+    from backend.app.services import question_generator
 
-    monkeypatch.setattr(gemini, "get_settings", lambda: SimpleNamespace(
+    monkeypatch.setattr(question_generator, "get_settings", lambda: SimpleNamespace(
         gemini_api_key="", gemini_fallback_models=("backup", "last"),
     ))
     monkeypatch.setattr(question_generator, "REQUEST_TIMEOUT_MS", 300)
@@ -304,7 +308,7 @@ def test_interview_generation_shares_one_deadline_across_fallback_models(monkeyp
         else:
             assert generator.next_question(CONTEXT, []) in QuestionBank.QUESTIONS
         assert time.monotonic() - started < 1.0
-        assert [model for model, _ in calls] == ["primary", "backup", "backup"]
+        assert [model for model, _ in calls] == ["primary", "backup", "last"]
         primary_timeout, backup_timeout, hedge_timeout = [timeout for _, timeout in calls]
         assert 0 < hedge_timeout < backup_timeout < primary_timeout <= 300
     finally:
