@@ -10,6 +10,8 @@ from backend.app.services.delivery import aggregate_delivery, measure_turn, stri
         ("Uh, I did it.", {"uh": 1}),
         ("Erm, I did it.", {"erm": 1}),
         ("You know, we shipped it. It worked, you know.", {"you know": 2}),
+        ("It was late; you know, everyone was tired. Still: you know, we stayed.", {"you know": 2}),
+        ("You know, honestly, this was hard.", {"you know": 1}),
         ("You know the answer. Do you know? Did you know it? I think you know.", {}),
         ("You know, as I do, the answer.", {}),
         ("It was, like, huge.", {"like": 1}),

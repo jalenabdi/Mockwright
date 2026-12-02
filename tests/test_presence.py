@@ -145,8 +145,8 @@ def test_interview_detail_aggregates_only_voice_turns(
         "delivery": {
             "words": 5, "seconds": 5, "wpm": 60, "seconds_source": "timer",
             "filler_total": 3, "filler_per_minute": 36, "filler_per_100_words": 60,
-            "filler_level": None, "filler_typical_max_per_100_words": 5.178012,
-            "filler_high_min_per_100_words": 14.285714, "fillers": {"um": 2, "uh": 1},
+            "filler_level": None, "filler_typical_max_per_100_words": 5.201587,
+            "filler_high_min_per_100_words": 14.357143, "fillers": {"um": 2, "uh": 1},
             "top_filler": "um",
         },
     }

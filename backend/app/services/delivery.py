@@ -56,11 +56,11 @@ _DASH_BEFORE = re.compile(r"\s[-–—]\s*$")
 _DASH_AFTER = re.compile(r"\s*[-–—](?:\s|$)")
 _COMMA_BEFORE = re.compile(r",\s*$")
 _COMMA_AFTER = re.compile(r"\s*,")
+_TIC_BOUNDARY_BEFORE = re.compile(r"[,;:]\s*$")
 _COORDINATED_VERB = re.compile(r"\s*(?:and|but|or)\b", re.IGNORECASE)
 _OBJECT_AFTER_PARENTHETICAL = re.compile(
     r"\s*,\s*[^,.!?]+\s*,\s*"
-    r"(?:a|an|the|this|that|these|those|my|your|his|her|its|our|their|"
-    r"me|him|us|them|what|which|who|whom|whose|whether|if|how|why|where|when|to)\b",
+    r"(?:a|an|the|that|what|which|whose|my|your|his|her|its|our|their)\b",
     re.IGNORECASE,
 )
 _COUNTED_FILLERS = frozenset((*_HESITATIONS, "like", "you know"))
@@ -125,7 +125,7 @@ def _count_you_know(raw_transcript: str) -> int:
     count = 0
     for match in _YOU_KNOW.finditer(raw_transcript):
         before, after = raw_transcript[:match.start()], raw_transcript[match.end():]
-        starts_clause = _CLAUSE_BOUNDARY.search(before) or _COMMA_BEFORE.search(before)
+        starts_clause = _CLAUSE_BOUNDARY.search(before) or _TIC_BOUNDARY_BEFORE.search(before)
         ends_as_parenthetical = not after.strip() or re.match(r"\s*[,.;:!?]", after)
         has_delayed_object = _OBJECT_AFTER_PARENTHETICAL.match(after)
         count += bool(starts_clause and ends_as_parenthetical and not has_delayed_object)
