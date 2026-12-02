@@ -21,6 +21,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app.database import get_db
 from backend.app.main import app
 from backend.app.models import Base
+from backend.app.services import feedback_jobs
 
 
 @pytest.fixture
@@ -56,7 +57,7 @@ def session_factory():
 
 
 @pytest.fixture
-def client(session_factory):
+def client(session_factory, monkeypatch):
     def _get_db():
         db = session_factory()
         try:
@@ -65,6 +66,7 @@ def client(session_factory):
             db.close()
 
     app.dependency_overrides[get_db] = _get_db
+    monkeypatch.setattr(feedback_jobs, "SessionLocal", session_factory)
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

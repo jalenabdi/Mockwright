@@ -1,12 +1,12 @@
 """Interview endpoints: start, history, detail, current turn and answers."""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..dependencies import CurrentUser, DbSession, OwnedInterview
-from ..models import Answer, Feedback, FollowUp, Interview, InterviewQuestion, PresenceReport, Resume
+from ..models import STATUS_COMPLETED, Answer, Feedback, FollowUp, Interview, InterviewQuestion, PresenceReport, Resume
 from ..schemas.feedback import FeedbackReport
 from ..schemas.interview import (
     CurrentQuestionResponse,
@@ -30,6 +30,8 @@ from ..services.exceptions import (
     QuestionNotInInterviewError,
     QuestionOutOfOrderError,
 )
+from ..services.feedback_jobs import run_background_feedback
+from ..services.gemini_feedback import FeedbackGenerator, get_feedback_generator
 from ..services.recording_store import RecordingStorage, get_recording_store
 from ..services.question_generator import (
     TOTAL_QUESTIONS,
@@ -241,6 +243,8 @@ def submit_answer(
     interview: OwnedInterview,
     db: DbSession,
     generator: Generator,
+    background_tasks: BackgroundTasks,
+    feedback_generator: Annotated[FeedbackGenerator, Depends(get_feedback_generator)],
 ) -> SubmitAnswerResponse:
     """Save an answer (typed or a voice transcript) and get what comes next.
 
@@ -276,7 +280,7 @@ def submit_answer(
         raise HTTPException(status_code=code, detail=detail)
 
     turn = interview_service.current_turn(db, interview, generator)
-    return SubmitAnswerResponse(
+    response = SubmitAnswerResponse(
         answer=saved,
         status=interview.status,
         answered_count=interview_service.answered_count(db, interview.id),
@@ -286,3 +290,7 @@ def submit_answer(
             QuestionOut.model_validate(turn.question) if turn and turn.follow_up is None else None
         ),
     )
+    if response.status == STATUS_COMPLETED:
+        background_tasks.add_task(run_background_feedback, interview.id, feedback_generator)
+        db.rollback()
+    return response

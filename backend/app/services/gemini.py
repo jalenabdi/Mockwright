@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from functools import lru_cache
-from time import sleep
+from time import monotonic, sleep
 from typing import TypeVar
 
 from google import genai
@@ -15,8 +15,9 @@ from httpx2 import TimeoutException as Httpx2Timeout
 from ..config import get_settings
 
 REQUEST_TIMEOUT_MS = 15_000
-FEEDBACK_TIMEOUT_MS = 45_000
-FEEDBACK_ATTEMPTS = 3
+FEEDBACK_TIMEOUT_MS = 30_000
+FEEDBACK_ATTEMPTS = 2
+FEEDBACK_DEADLINE_SECONDS = 60
 _TIMEOUT_ERRORS = (TimeoutError, TimeoutException, Httpx2Timeout)
 _T = TypeVar("_T")
 logger = logging.getLogger(__name__)
@@ -24,6 +25,14 @@ logger = logging.getLogger(__name__)
 
 class GeminiRequestError(RuntimeError):
     """A safe-to-log summary of a failed Gemini request."""
+
+
+class GeminiDeadlineError(GeminiRequestError):
+    """The total request budget is exhausted."""
+
+
+class GeminiResponseError(RuntimeError):
+    """Gemini returned a response that failed application validation."""
 
 
 class GeminiUnavailableError(RuntimeError):
@@ -68,8 +77,28 @@ def _failure_details(model: str, error: Exception, api_key: str) -> str:
     return f"{model}: {status} {' '.join(message.split())[:300]}"
 
 
+def _time_remaining(deadline: float) -> float:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise GeminiDeadlineError("Gemini feedback deadline exceeded.")
+    return remaining
+
+
+def generate_feedback_with_fallback(primary_model: str, request: Callable[[str, int], _T]) -> _T:
+    deadline = monotonic() + FEEDBACK_DEADLINE_SECONDS
+
+    def bounded_request(model: str) -> _T:
+        timeout_ms = min(FEEDBACK_TIMEOUT_MS, max(1, int(_time_remaining(deadline) * 1_000)))
+        try:
+            return request(model, timeout_ms)
+        finally:
+            _time_remaining(deadline)
+
+    return generate_with_fallback(primary_model, bounded_request, attempts=FEEDBACK_ATTEMPTS, deadline=deadline)
+
+
 def generate_with_fallback(
-    primary_model: str, request: Callable[[str], _T], *, attempts: int = 1
+    primary_model: str, request: Callable[[str], _T], *, attempts: int = 1, deadline: float | None = None
 ) -> _T:
     settings = get_settings()
     models = tuple(dict.fromkeys((primary_model, *settings.gemini_fallback_models)))
@@ -77,11 +106,20 @@ def generate_with_fallback(
         for attempt in range(attempts):
             try:
                 return request(model)
+            except GeminiDeadlineError:
+                raise
+            except GeminiResponseError:
+                if attempt + 1 == attempts:
+                    raise
+                continue
             except Exception as error:
                 details = _failure_details(model, error, settings.gemini_api_key)
                 logger.warning("Gemini request failed on %s", details)
                 if not is_retryable(error) or (model == models[-1] and attempt == attempts - 1):
                     raise GeminiRequestError(details) from None
                 if attempt + 1 < attempts:
-                    sleep(min(0.5 * 2**attempt, 4.0))
+                    delay = min(0.5 * 2**attempt, 4.0)
+                    if deadline is not None:
+                        delay = min(delay, _time_remaining(deadline))
+                    sleep(delay)
     raise AssertionError("Gemini requests require at least one attempt per model.")

@@ -69,7 +69,7 @@ def get_settings() -> Settings:
             'python -c "import secrets; print(secrets.token_urlsafe(48))"'
         )
     origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173")
-    fallback_models = os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash")
+    fallback_models = os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite")
     return Settings(
         database_url=normalize_database_url(
             os.environ.get("DATABASE_URL", "").strip() or DEFAULT_DATABASE_URL
@@ -78,7 +78,7 @@ def get_settings() -> Settings:
         access_token_expire_minutes=_int("ACCESS_TOKEN_EXPIRE_MINUTES", 1440),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite").strip(),
-        gemini_feedback_model=os.environ.get("GEMINI_FEEDBACK_MODEL", "gemini-3.5-flash").strip(),
+        gemini_feedback_model=os.environ.get("GEMINI_FEEDBACK_MODEL", "gemini-3.5-flash-lite").strip(),
         gemini_fallback_models=tuple(model for part in fallback_models.split(",") if (model := part.strip())),
         deepgram_api_key=os.environ.get("DEEPGRAM_API_KEY", "").strip(),
         deepgram_stt_model=os.environ.get("DEEPGRAM_STT_MODEL", "nova-3").strip(),

@@ -367,7 +367,7 @@ def test_delete_interview_removes_its_feedback(client, auth_headers, start_inter
     interview = start_interview()
     for _ in range(5):
         interview, _ = answer_current(interview)
-    assert client.post(f"/interviews/{interview['id']}/feedback", headers=auth_headers).status_code == 201
+    assert client.post(f"/interviews/{interview['id']}/feedback", headers=auth_headers).status_code == 200
 
     assert client.delete(f"/interviews/{interview['id']}", headers=auth_headers).status_code == 204
     assert client.get(f"/interviews/{interview['id']}/feedback", headers=auth_headers).status_code == 404

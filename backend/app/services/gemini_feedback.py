@@ -17,11 +17,11 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from ..config import get_settings
 from ..schemas.feedback import AnswerHighlight, FeedbackReport, QuestionGrade
 from .gemini import (
-    FEEDBACK_ATTEMPTS,
-    FEEDBACK_TIMEOUT_MS,
+    GeminiDeadlineError,
     GeminiRequestError,
+    GeminiResponseError,
     GeminiUnavailableError,
-    generate_with_fallback,
+    generate_feedback_with_fallback,
     get_gemini_client,
 )
 from .question_generator import InterviewContext, Turn
@@ -241,7 +241,7 @@ def _question_grades(grades: Sequence[Any], turns: Sequence[Turn]) -> list[Quest
     """One grade per question, in order. Anything else is an invalid report."""
     by_number = {int(g.question_number): g for g in grades}
     if sorted(by_number) != list(range(1, len(turns) + 1)) or len(grades) != len(turns):
-        raise FeedbackGenerationError("Gemini did not grade every question exactly once.")
+        raise GeminiResponseError("Gemini did not grade every question exactly once.")
     return [
         QuestionGrade(
             question_number=number,
@@ -281,27 +281,32 @@ class GeminiFeedbackGenerator:
             raise FeedbackGenerationError("No answers to score.")
         client = self._get_client()
         prompt = build_prompt(context, turns)
-        config = types.GenerateContentConfig(
-            system_instruction=SYSTEM_INSTRUCTION,
-            response_mime_type="application/json",
-            response_schema=_GeminiFeedback,
-            temperature=0.3,
-            http_options=types.HttpOptions(timeout=FEEDBACK_TIMEOUT_MS),
-        )
-        try:
-            response = generate_with_fallback(
-                self._model,
-                lambda model: client.models.generate_content(model=model, contents=prompt, config=config),
-                attempts=FEEDBACK_ATTEMPTS,
+
+        def request(model: str, timeout_ms: int) -> FeedbackReport:
+            config = types.GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=_GeminiFeedback,
+                temperature=0.3,
+                http_options=types.HttpOptions(timeout=timeout_ms),
             )
+            response = client.models.generate_content(model=model, contents=prompt, config=config)
+            return self._validate_response(response, turns)
+
+        try:
+            return generate_feedback_with_fallback(self._model, request)
+        except (GeminiResponseError, GeminiDeadlineError) as error:
+            raise FeedbackGenerationError(str(error)) from None
         except GeminiRequestError as error:
             raise FeedbackGenerationError("Gemini request failed.") from error
 
-        parsed = response.parsed
+    @staticmethod
+    def _validate_response(response: types.GenerateContentResponse, turns: Sequence[Turn]) -> FeedbackReport:
         try:
+            parsed: Any = response.parsed
             if parsed is None:
                 if not response.text:
-                    raise FeedbackGenerationError("Gemini returned an empty response.")
+                    raise GeminiResponseError("Gemini returned an empty response.")
                 parsed = _GeminiFeedback.model_validate_json(response.text)
             scores = {
                 name: int(getattr(parsed, name))
@@ -317,7 +322,7 @@ class GeminiFeedbackGenerator:
             improvements = _clean_list(parsed.improvements)
             next_step = " ".join(str(parsed.next_step).split())
             if not strengths or not improvements or not next_step:
-                raise FeedbackGenerationError("Gemini left part of the report empty.")
+                raise GeminiResponseError("Gemini left part of the report empty.")
             return FeedbackReport(
                 **scores,
                 total_score=sum(scores.values()),
@@ -327,7 +332,7 @@ class GeminiFeedbackGenerator:
                 question_grades=_question_grades(parsed.question_grades, turns),
             )
         except (ValidationError, TypeError, ValueError, AttributeError) as error:
-            raise FeedbackGenerationError("Gemini returned an invalid report.") from error
+            raise GeminiResponseError("Gemini returned an invalid report.") from error
 
 
 def get_feedback_generator() -> FeedbackGenerator:
