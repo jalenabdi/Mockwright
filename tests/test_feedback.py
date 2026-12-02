@@ -299,6 +299,17 @@ CONTEXT = InterviewContext("Product Manager", "senior", None)
 TURNS = [Turn("Tell me about a launch.", "I shipped checkout v2.")]
 
 
+def test_default_gemini_models(monkeypatch):
+    for variable in ("GEMINI_MODEL", "GEMINI_FEEDBACK_MODEL", "GEMINI_FALLBACK_MODELS"):
+        monkeypatch.delenv(variable, raising=False)
+
+    settings = get_settings.__wrapped__()
+
+    assert settings.gemini_model == "gemini-3.1-flash-lite"
+    assert settings.gemini_feedback_model == "gemini-3.5-flash-lite"
+    assert settings.gemini_fallback_models == ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+
+
 def test_gemini_feedback_computes_the_total_from_category_scores():
     models = FakeGeminiModels(_scores())
     generator = GeminiFeedbackGenerator(client=SimpleNamespace(models=models), model="m")
