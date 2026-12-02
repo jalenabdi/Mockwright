@@ -233,6 +233,7 @@ def test_gemini_generator_skips_the_call_when_the_interview_is_over():
 
 import threading  # noqa: E402
 import time  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 
 
 class StallOnceModels:
@@ -274,6 +275,56 @@ def test_a_fast_gemini_call_is_not_hedged():
     generator = GeminiQuestionGenerator(client=SimpleNamespace(models=models), model="m", hedge_after=1)
     assert generator.next_question(CONTEXT, []) == "Quick question?"
     assert len(models.requests) == 1
+
+
+def test_saturated_question_pool_falls_back_and_recovers_after_http_timeouts(monkeypatch):
+    from backend.app.services import question_generator
+
+    monkeypatch.setattr(question_generator, "get_settings", lambda: SimpleNamespace(
+        gemini_fallback_models=("backup",),
+    ))
+    monkeypatch.setattr(question_generator, "QUESTION_BUDGET_MS", 700)
+    slots = threading.BoundedSemaphore(2)
+    monkeypatch.setattr(question_generator, "_hedge_slots", slots, raising=False)
+    started = threading.Barrier(3)
+    timeouts = {}
+    retry_options = {}
+
+    class TimeoutModels:
+        def generate_content(self, *, model, contents, config):
+            options = config.http_options
+            timeouts[model] = options.timeout
+            retry_options[model] = options.retry_options
+            started.wait(timeout=1)
+            time.sleep(options.timeout / 1000)
+            raise ReadTimeout("The fake HTTP request reached its timeout")
+
+    slow = GeminiQuestionGenerator(client=SimpleNamespace(models=TimeoutModels()), model="primary", hedge_after=0.04)
+    fast_models = FakeGeminiModels("The pool is available?")
+    fast = GeminiQuestionGenerator(client=SimpleNamespace(models=fast_models), model="fast")
+    slow_generator = ResilientQuestionGenerator(slow, QuestionBank())
+    fast_generator = ResilientQuestionGenerator(fast, QuestionBank())
+    with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=1) as callers:
+        monkeypatch.setattr(question_generator, "_hedge_pool", pool)
+        slow_turn = callers.submit(slow_generator.next_question, CONTEXT, [])
+        started.wait(timeout=1)
+
+        start = time.monotonic()
+        assert fast_generator.next_question(CONTEXT, []) in QuestionBank.QUESTIONS
+        assert time.monotonic() - start < 0.3
+        assert fast_models.requests == []
+        assert slow_turn.result(timeout=1) in QuestionBank.QUESTIONS
+        assert 0 < timeouts["backup"] < timeouts["primary"] <= 700
+        assert all(options.attempts == 1 for options in retry_options.values())
+
+        # A caller may get the bank just before the transport raises its timeout.
+        assert slots.acquire(timeout=0.3)
+        assert slots.acquire(timeout=0.3)
+        slots.release()
+        slots.release()
+        start = time.monotonic()
+        assert fast_generator.next_question(CONTEXT, []) == "The pool is available?"
+        assert time.monotonic() - start < 0.3
 
 
 @pytest.mark.parametrize("follow_up", [False, True])

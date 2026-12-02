@@ -20,6 +20,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextvars import ContextVar
 from dataclasses import dataclass
 from math import ceil
+from threading import BoundedSemaphore
 from time import monotonic
 from typing import Any, Protocol
 
@@ -225,12 +226,18 @@ def _clean(text: object) -> str:
 # When a request stalls, give the next configured model a chance to answer.
 HEDGE_AFTER_SECONDS = 2.5
 QUESTION_BUDGET_MS = 8_000
-_hedge_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="gemini-question")
+_QUESTION_WORKERS = 16
+_hedge_pool = ThreadPoolExecutor(max_workers=_QUESTION_WORKERS, thread_name_prefix="gemini-question")
+_hedge_slots = BoundedSemaphore(_QUESTION_WORKERS)
 _turn_deadline: ContextVar[float | None] = ContextVar("question_turn_deadline", default=None)
 
 
 class _QuestionDeadlineExceeded(RuntimeError):
     """The live interview has used its entire Gemini time budget."""
+
+
+class _QuestionPoolSaturated(RuntimeError):
+    """All question workers are occupied."""
 
 
 def _remaining_time(deadline: float) -> float:
@@ -262,45 +269,66 @@ class GeminiQuestionGenerator:
             deadline = monotonic() + QUESTION_BUDGET_MS / 1000
         _remaining_time(deadline)
         models = tuple(dict.fromkeys((self._model, *get_settings().gemini_fallback_models)))
-        return self._hedged_call(
-            models, lambda model: self._call(model, contents, system_instruction, schema, deadline), deadline
-        )
 
-    def _hedged_call(self, models: Sequence[str], call: Callable[[str], Any], deadline: float) -> Any:
+        def submit(model: str) -> Future[Any]:
+            timeout_ms = int(_remaining_time(deadline) * 1000)
+            if timeout_ms == 0:
+                raise _QuestionDeadlineExceeded()
+            slots = _hedge_slots
+            if not slots.acquire(blocking=False):
+                raise _QuestionPoolSaturated()
+
+            def run() -> Any:
+                try:
+                    return self._call(model, contents, system_instruction, schema, deadline, timeout_ms)
+                finally:
+                    # A turn can finish while its hedge is still in flight.
+                    slots.release()
+
+            try:
+                return _hedge_pool.submit(run)
+            except BaseException:
+                slots.release()
+                raise
+
+        return self._hedged_call(models, submit, deadline)
+
+    def _hedged_call(self, models: Sequence[str], submit: Callable[[str], Future[Any]], deadline: float) -> Any:
         remaining_models = iter(models)
-        pending: set[Future[Any]] = {_hedge_pool.submit(call, next(remaining_models))}
+        pending = {submit(next(remaining_models))}
         next_model = next(remaining_models, None)
         error: BaseException | None = None
-        try:
-            while pending:
-                timeout = _remaining_time(deadline)
-                if next_model is not None and len(pending) == 1:
-                    timeout = min(timeout, self._hedge_after)
-                done, pending = wait(pending, timeout=timeout, return_when=FIRST_COMPLETED)
-                _remaining_time(deadline)
-                for future in done:
-                    error = future.exception()
-                    if error is None:
-                        return future.result()
-                    failure = error.code if isinstance(error, errors.APIError) else type(error).__name__
-                    logger.warning("Gemini question request failed: %s", failure)
-                    if not is_retryable(error):
-                        raise error
-                if next_model is not None:
-                    if not done:
-                        logger.info("Gemini is slow to answer; hedging with the next model.")
-                    pending.add(_hedge_pool.submit(call, next_model))
-                    next_model = next(remaining_models, None)
-            assert error is not None
-            raise error
-        finally:
-            for future in pending:
-                future.cancel()
+        while pending:
+            timeout = _remaining_time(deadline)
+            if next_model is not None and len(pending) == 1:
+                timeout = min(timeout, self._hedge_after)
+            done, pending = wait(pending, timeout=timeout, return_when=FIRST_COMPLETED)
+            _remaining_time(deadline)
+            for future in done:
+                error = future.exception()
+                if error is None:
+                    return future.result()
+                failure = error.code if isinstance(error, errors.APIError) else type(error).__name__
+                logger.warning("Gemini question request failed: %s", failure)
+                if not is_retryable(error):
+                    raise error
+            if next_model is not None:
+                if not done:
+                    logger.info("Gemini is slow to answer; hedging with the next model.")
+                pending.add(submit(next_model))
+                next_model = next(remaining_models, None)
+        assert error is not None
+        raise error
 
-    def _call(self, model: str, contents: str, system_instruction: str, schema: type[BaseModel], deadline: float) -> Any:
+    def _call(
+        self, model: str, contents: str, system_instruction: str, schema: type[BaseModel],
+        deadline: float, submitted_timeout_ms: int,
+    ) -> Any:
         _remaining_time(deadline)
         client = self._get_client()
-        timeout_ms = max(1, int(_remaining_time(deadline) * 1000))
+        timeout_ms = min(submitted_timeout_ms, int(_remaining_time(deadline) * 1000))
+        if timeout_ms == 0:
+            raise _QuestionDeadlineExceeded()
         response = client.models.generate_content(
             model=model,
             contents=contents,
@@ -311,7 +339,9 @@ class GeminiQuestionGenerator:
                 temperature=0.9,
                 # Keep the provider deadline valid even when the local budget is below its minimum.
                 http_options=types.HttpOptions(
-                    timeout=timeout_ms, headers={"X-Server-Timeout": str(ceil(QUESTION_BUDGET_MS / 1000))}
+                    timeout=timeout_ms,
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                    headers={"X-Server-Timeout": str(ceil(QUESTION_BUDGET_MS / 1000))},
                 ),
             ),
         )
@@ -360,7 +390,7 @@ class ResilientQuestionGenerator:
             logger.warning("Follow-up decision failed, moving on: %s", type(error).__name__)
             if is_last:
                 return NextStep()
-            if can_follow_up and monotonic() < deadline:
+            if can_follow_up and not isinstance(error, _QuestionPoolSaturated) and monotonic() < deadline:
                 return NextStep(next_question=self.next_question(context, history))
             return NextStep(next_question=self._fallback.next_question(context, history))
         finally:
