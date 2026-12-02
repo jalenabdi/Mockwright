@@ -2,7 +2,9 @@ import type { DeliverySummary, QuestionWithAnswer } from "./api";
 import {
   FILLER_TILE_BREAKDOWN_LIMIT,
   MIN_QUESTIONS_FOR_SUMMARY,
+  fillerRating,
   paceBand,
+  type FillerRatingLabel,
 } from "./presence";
 
 interface MeasuredDelivery {
@@ -10,11 +12,16 @@ interface MeasuredDelivery {
   delivery: DeliverySummary;
 }
 
+interface QuestionFillersCell {
+  count: number;
+  rating: FillerRatingLabel | null;
+}
+
 interface QuestionRow {
   id: number;
   order: number;
   wpm: number | null;
-  fillers: number | null;
+  fillers: QuestionFillersCell | null;
 }
 
 export type FillerBand = "typical" | "above_typical" | "high";
@@ -31,6 +38,7 @@ export interface PresenceOverview {
   fillers: {
     total: number;
     level: FillerBand | null;
+    rating: FillerRatingLabel | null;
     perMinute: number | null;
     breakdown: { term: string; count: number }[];
     topQuestion: string | null;
@@ -114,13 +122,17 @@ function fillerOverview(measured: MeasuredDelivery[], seconds: number): Presence
     thresholdSource?.filler_typical_max_per_100_words,
     thresholdSource?.filler_high_min_per_100_words,
   );
-  const breakdown = level === "typical"
-    ? []
-    : [...counts]
+  const breakdown = total > 0
+    ? [...counts]
         .filter(([, count]) => count > 0)
         .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b, "en"))
         .slice(0, FILLER_TILE_BREAKDOWN_LIMIT)
-        .map(([term, count]) => ({ term, count }));
+        .map(([term, count]) => ({ term, count }))
+    : [];
+  const rating = level === "typical" ? "Good"
+    : level === "above_typical" ? "Acceptable"
+      : level === "high" ? "Room to improve"
+        : null;
   let topQuestion = null;
   if (level !== "typical" && level !== null && byQuestion.length >= MIN_QUESTIONS_FOR_SUMMARY) {
     const most = Math.max(...byQuestion.map(({ count }) => count));
@@ -128,17 +140,21 @@ function fillerOverview(measured: MeasuredDelivery[], seconds: number): Presence
       byQuestion.filter(({ count }) => count === most).map(({ order }) => order),
     )} had the most filler words (${most}).`;
   }
-  return { total, level, perMinute: seconds > 0 ? (total * 60) / seconds : null, breakdown, topQuestion };
+  return {
+    total, level, rating, perMinute: seconds > 0 ? (total * 60) / seconds : null, breakdown, topQuestion,
+  };
 }
 
 function questionRow({ id, question_order, presence }: QuestionWithAnswer): QuestionRow {
   const delivery = presence?.delivery;
-  const showFillers = delivery?.filler_level === "above_typical" || delivery?.filler_level === "high";
+  if (!delivery) {
+    return { id, order: question_order, wpm: null, fillers: null };
+  }
   return {
     id,
     order: question_order,
-    wpm: delivery && delivery.words > 0 && delivery.seconds > 0 ? delivery.wpm : null,
-    fillers: showFillers ? delivery.filler_total : null,
+    wpm: delivery.words > 0 && delivery.seconds > 0 ? delivery.wpm : null,
+    fillers: { count: delivery.filler_total, rating: fillerRating(delivery) },
   };
 }
 
