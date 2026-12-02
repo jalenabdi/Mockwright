@@ -396,3 +396,34 @@ def test_failed_step_and_move_on_question_share_one_budget(monkeypatch):
         assert time.monotonic() - started < 0.55
     finally:
         release.set()
+
+
+def test_start_interview_persists_a_bank_question_within_the_first_question_budget(monkeypatch, session_factory):
+    from backend.app.models import User
+    from backend.app.services import question_generator
+    from backend.app.services.interview_service import start_interview
+
+    monkeypatch.setattr(question_generator, "get_settings", lambda: SimpleNamespace(gemini_fallback_models=()))
+    timeouts = []
+
+    class TimeoutModels:
+        def generate_content(self, *, model, contents, config):
+            timeout_ms = config.http_options.timeout
+            timeouts.append(timeout_ms)
+            assert 0 < timeout_ms <= 8_000
+            time.sleep(timeout_ms / 1000)
+            raise ReadTimeout("The fake HTTP request reached its timeout")
+
+    primary = GeminiQuestionGenerator(client=SimpleNamespace(models=TimeoutModels()), model="primary")
+    generator = ResilientQuestionGenerator(primary, QuestionBank())
+    with session_factory() as db:
+        user = User(email="candidate@example.com", hashed_password="unused")
+        db.add(user)
+        db.commit()
+
+        start = time.monotonic()
+        interview = start_interview(db, user_id=user.id, context=CONTEXT, generator=generator)
+        assert time.monotonic() - start < 8.5
+        assert len(timeouts) == 1
+        assert len(interview.questions) == 1
+        assert interview.questions[0].question_text in QuestionBank.QUESTIONS
