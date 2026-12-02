@@ -8,7 +8,7 @@ turning Deepgram's messages into a small set of events:
     {"type": "speech_started"}
     {"type": "utterance_end"}
 
-Final transcript events also include start and duration in seconds.
+Final transcript events also include start, duration, and word timings in seconds.
 Audio format (sent by the browser): 16-bit little-endian PCM, mono, 16 kHz.
 """
 from __future__ import annotations
@@ -90,7 +90,8 @@ def to_event(message: dict[str, Any]) -> dict[str, Any] | None:
     kind = message.get("type")
     if kind == "Results":
         alternatives = (message.get("channel") or {}).get("alternatives") or [{}]
-        raw = str(alternatives[0].get("transcript") or "").strip()
+        alternative = alternatives[0]
+        raw = str(alternative.get("transcript") or "").strip()
         if not raw:
             return None
         is_final = bool(message.get("is_final"))
@@ -98,6 +99,13 @@ def to_event(message: dict[str, Any]) -> dict[str, Any] | None:
         if is_final:
             event["start"] = float(message.get("start") or 0)
             event["duration"] = float(message.get("duration") or 0)
+            event["words"] = [
+                [word.get("punctuated_word") or word["word"], word["start"], word["end"]]
+                for word in alternative.get("words") or []
+                if isinstance(word, dict)
+                and (word.get("punctuated_word") or word.get("word"))
+                and "start" in word and "end" in word
+            ]
         return event
     if kind == "SpeechStarted":
         return {"type": "speech_started"}

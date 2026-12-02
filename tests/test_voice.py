@@ -171,12 +171,20 @@ def test_deepgram_messages_become_simple_events():
         "is_final": True,
         "start": 1,
         "duration": 2.5,
-        "channel": {"alternatives": [{"transcript": " Um, I owned, uh, the rollout. "}]},
+        "channel": {"alternatives": [{
+            "transcript": " Um, I owned, uh, the rollout. ",
+            "words": [
+                {"word": "um", "punctuated_word": "Um,", "start": 1.0, "end": 1.2},
+                {"word": "i", "start": 1.3, "end": 1.4},
+                {"word": "owned", "punctuated_word": "owned,", "start": 1.5, "end": 1.8},
+            ],
+        }]},
     }
     final = to_event(results)
     assert final == {
         "type": "transcript", "text": "I owned the rollout.",
         "raw": "Um, I owned, uh, the rollout.", "is_final": True, "start": 1.0, "duration": 2.5,
+        "words": [["Um,", 1.0, 1.2], ["i", 1.3, 1.4], ["owned,", 1.5, 1.8]],
     }
     assert type(final["start"]) is float
     assert to_event({**results, "is_final": False}) == {
