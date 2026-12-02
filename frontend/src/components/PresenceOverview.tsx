@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { Icon } from "./ui";
 import type { QuestionWithAnswer } from "../lib/api";
+import type { FillerRatingLabel } from "../lib/presence";
 import { interviewOverview } from "../lib/presenceOverview";
 
 function MetricTile({
@@ -18,7 +19,7 @@ function MetricTile({
   return (
     <div className={`min-w-0 rounded-2xl border border-line bg-panel-2 p-4 sm:p-5${secondary ? " text-muted" : ""}`}>
       <h3 className="text-sm font-semibold text-muted">{title}</h3>
-      <p className={`mt-2 font-bold tracking-tight tabular-nums${secondary ? "text-base" : "text-2xl"}`}>{value}</p>
+      <p className={`mt-2 font-bold tracking-tight tabular-nums ${secondary ? "text-base" : "text-2xl"}`}>{value}</p>
       <div className="mt-2 space-y-1 text-sm leading-relaxed text-muted">{children}</div>
     </div>
   );
@@ -28,6 +29,25 @@ const rateFormat = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 
 function rateLabel(rate: number): string {
   return rate > 0 && rateFormat.format(rate) === "0" ? "Less than 0.1" : rateFormat.format(rate);
+}
+
+const FILLER_RATING_CHIP: Record<FillerRatingLabel, string> = {
+  Good: "border-emerald-400/40 bg-emerald-400/12 text-fg",
+  Acceptable: "border-line-strong bg-panel text-fg",
+  "Room to improve": "border-amber-400/40 bg-amber-400/12 text-fg",
+};
+
+function FillerRatingChip({ rating }: { rating: FillerRatingLabel }) {
+  return (
+    <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${FILLER_RATING_CHIP[rating]}`}>
+      {rating}
+    </span>
+  );
+}
+
+function fillersCellLabel({ count, rating }: { count: number; rating: FillerRatingLabel | null }): string {
+  if (rating) return `${count} · ${rating}`;
+  return String(count);
 }
 
 export function PresenceOverview({ questions }: { questions: readonly QuestionWithAnswer[] }) {
@@ -50,12 +70,15 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
         {fillers && (
           <MetricTile
             title="Filler words"
-            value={fillers.level === "typical" ? "In the normal range" : `${fillers.total} detected`}
-            secondary={fillers.level === "typical"}
+            value={fillers.total === 1 ? "1 detected" : `${fillers.total} detected`}
+            secondary
           >
-            {fillers.level !== "typical" && fillers.perMinute !== null && (
-              <p>{rateLabel(fillers.perMinute)} per minute</p>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {fillers.rating && <FillerRatingChip rating={fillers.rating} />}
+              {fillers.perMinute !== null && fillers.total > 0 && (
+                <span className="text-xs tabular-nums">{rateLabel(fillers.perMinute)} per minute</span>
+              )}
+            </div>
             {fillers.breakdown.length > 0 && (
               <ul aria-label="Most common filler words" className="flex flex-wrap gap-1.5 pt-1">
                 {fillers.breakdown.map(({ term, count }) => (
@@ -79,11 +102,11 @@ export function PresenceOverview({ questions }: { questions: readonly QuestionWi
           </tr>
         </thead>
         <tbody className="tabular-nums">
-          {rows.map(({ id, order, wpm, fillers: fillerCount }) => (
+          {rows.map(({ id, order, wpm, fillers: fillerCell }) => (
             <tr key={id} className="border-b border-line">
               <th scope="row" className="py-2 pr-2 font-medium">Q{order}</th>
               <td className="px-2 py-2 text-right">{wpm === null ? "—" : Math.round(wpm)}</td>
-              <td className="px-2 py-2 text-right">{fillerCount ?? "—"}</td>
+              <td className="px-2 py-2 text-right">{fillerCell ? fillersCellLabel(fillerCell) : "—"}</td>
             </tr>
           ))}
         </tbody>

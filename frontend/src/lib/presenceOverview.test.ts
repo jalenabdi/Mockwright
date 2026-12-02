@@ -31,12 +31,14 @@ describe("questionPresenceNotes", () => {
       fillers: { um: 5 }, top_filler: "um", ...NORMS,
     }))).toEqual([
       "Pace: ~140 wpm, easy to follow.",
-      "Filler words: a few more than usual (5, mostly 'um'). A short silent pause works just as well.",
+      "Filler words: Acceptable. 5 in 100 words (mostly 'um'), a little above typical. A short silent pause works just as well.",
     ]);
   });
 
-  it("omits pace when the delivery has no measured time and skips filler without a level", () => {
-    expect(questionPresenceNotes(delivery({ seconds: 0 }))).toEqual([]);
+  it("omits pace when the delivery has no measured time but still reports fillers when words exist", () => {
+    expect(questionPresenceNotes(delivery({ seconds: 0, filler_total: 2, filler_level: null }))).toEqual([
+      "Filler words: 2 in 100 words. Too short to rate.",
+    ]);
   });
 });
 
@@ -76,8 +78,11 @@ describe("interviewOverview", () => {
     expect(overview?.fillers).toEqual({
       total: 3,
       level: "typical",
+      rating: "Good",
       perMinute: 1.5,
-      breakdown: [],
+      breakdown: [
+        { term: "um", count: 3 },
+      ],
       topQuestion: null,
     });
   });
@@ -97,6 +102,7 @@ describe("interviewOverview", () => {
     expect(overview?.fillers).toEqual({
       total: 11,
       level: "above_typical",
+      rating: "Acceptable",
       perMinute: 5.5,
       breakdown: [
         { term: "like", count: 4 },
@@ -104,6 +110,23 @@ describe("interviewOverview", () => {
         { term: "actually", count: 2 },
       ],
       topQuestion: "Q1 had the most filler words (6).",
+    });
+  });
+
+  it("rates high fillers as Room to improve", () => {
+    const overview = interviewOverview([
+      question(1, { delivery: delivery({
+        filler_total: 12, fillers: { um: 12 }, filler_level: "high", ...NORMS,
+      }) }),
+      question(2, { delivery: delivery({
+        filler_total: 10, fillers: { um: 10 }, filler_level: "high", ...NORMS,
+      }) }),
+    ]);
+
+    expect(overview?.fillers).toMatchObject({
+      total: 22,
+      level: "high",
+      rating: "Room to improve",
     });
   });
 
@@ -120,6 +143,7 @@ describe("interviewOverview", () => {
     expect(overview?.fillers).toMatchObject({
       total: 13,
       level: null,
+      rating: null,
       breakdown: [
         { term: "um", count: 13 },
       ],
@@ -135,15 +159,15 @@ describe("interviewOverview", () => {
       question(1, { delivery: delivery({ filler_level: "typical", ...NORMS }) }), question(2),
     ])).toMatchObject({
       pace: { wpm: 100 },
-      fillers: { total: 0, level: "typical", perMinute: 0, breakdown: [], topQuestion: null },
+      fillers: { total: 0, level: "typical", rating: "Good", perMinute: 0, breakdown: [], topQuestion: null },
       rows: [
-        { order: 1, wpm: 100, fillers: null },
+        { order: 1, wpm: 100, fillers: { count: 0, rating: "Good" } },
         { order: 2, wpm: null, fillers: null },
       ],
     });
   });
 
-  it("shows filler counts in the table only for above-typical or high questions", () => {
+  it("shows filler counts and ratings in the table for every measured answer", () => {
     const overview = interviewOverview([
       question(1, { delivery: delivery({
         filler_total: 2, filler_level: "typical", ...NORMS,
@@ -154,12 +178,16 @@ describe("interviewOverview", () => {
       question(3, { delivery: delivery({
         filler_total: 15, filler_level: "high", ...NORMS,
       }) }),
+      question(4, { delivery: delivery({
+        words: 20, filler_total: 3, filler_level: null, ...NORMS,
+      }) }),
     ]);
 
     expect(overview?.rows.map(({ order, fillers }) => ({ order, fillers }))).toEqual([
-      { order: 1, fillers: null },
-      { order: 2, fillers: 8 },
-      { order: 3, fillers: 15 },
+      { order: 1, fillers: { count: 2, rating: "Good" } },
+      { order: 2, fillers: { count: 8, rating: "Acceptable" } },
+      { order: 3, fillers: { count: 15, rating: "Room to improve" } },
+      { order: 4, fillers: { count: 3, rating: null } },
     ]);
   });
 });
