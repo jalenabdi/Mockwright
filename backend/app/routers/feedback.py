@@ -4,10 +4,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..dependencies import DbSession, OwnedInterview
-from ..models import STATUS_COMPLETED, Feedback
+from ..models import STATUS_COMPLETED, Feedback, InterviewQuestion
 from ..schemas.feedback import FeedbackReport
 from ..services.gemini import GeminiRequestError
 from ..services.gemini_feedback import (
@@ -16,7 +16,7 @@ from ..services.gemini_feedback import (
     FeedbackUnavailableError,
     get_feedback_generator,
 )
-from ..services.interview_service import context_for, conversation_so_far
+from ..services.interview_service import context_for, conversation_so_far, feedback_with_highlight_times
 from ..services.question_generator import TOTAL_QUESTIONS
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,18 @@ def _saved_report(db: Session, interview_id: int) -> FeedbackReport | None:
     saved = db.scalar(select(Feedback).where(Feedback.interview_id == interview_id))
     if saved is None:
         return None
-    return FeedbackReport.model_validate(saved)
+    return _report_response(db, interview_id, FeedbackReport.model_validate(saved))
+
+
+def _report_response(db: Session, interview_id: int, report: FeedbackReport) -> FeedbackReport:
+    if not any(grade.highlights for grade in report.question_grades):
+        return report
+    questions = db.scalars(
+        select(InterviewQuestion)
+        .where(InterviewQuestion.interview_id == interview_id)
+        .options(selectinload(InterviewQuestion.answer), selectinload(InterviewQuestion.follow_ups))
+    )
+    return feedback_with_highlight_times(report, questions)
 
 
 @router.post(
@@ -91,7 +102,7 @@ def create_feedback(
             detail="Could not save the feedback.",
         )
 
-    return report
+    return _report_response(db, interview.id, report)
 
 
 @router.get("/{interview_id}/feedback", response_model=FeedbackReport)

@@ -11,6 +11,7 @@ recovered by simply asking for the current turn again.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
@@ -25,6 +26,7 @@ from ..models import (
     Interview,
     InterviewQuestion,
 )
+from ..schemas.feedback import FeedbackReport
 from .delivery import DeliveryTurn
 from .exceptions import (
     AnswerAlreadyExistsError,
@@ -34,6 +36,7 @@ from .exceptions import (
     QuestionNotInInterviewError,
     QuestionOutOfOrderError,
 )
+from .highlight_timing import resolve_start_seconds
 from .presence import record_delivery
 from .question_generator import (
     MAX_FOLLOW_UPS,
@@ -92,6 +95,26 @@ def conversation_so_far(db: Session, interview_id: int) -> list[Turn]:
         )
         for q in questions
     ]
+
+
+def feedback_with_highlight_times(
+    report: FeedbackReport, questions: Iterable[InterviewQuestion],
+) -> FeedbackReport:
+    """Resolve timestamps for the response without changing the saved report."""
+    timelines = {}
+    for question in questions:
+        if question.answer is not None:
+            timelines[question.question_order, 0] = question.answer.timeline
+        for follow_up in question.follow_ups:
+            timelines[question.question_order, follow_up.position] = follow_up.timeline
+
+    timed_report = report.model_copy(deep=True)
+    for grade in timed_report.question_grades:
+        for highlight in grade.highlights:
+            highlight.start_seconds = resolve_start_seconds(
+                highlight.quote, timelines.get((grade.question_number, highlight.part)),
+            )
+    return timed_report
 
 
 def start_interview(

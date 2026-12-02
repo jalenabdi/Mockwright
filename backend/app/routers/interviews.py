@@ -109,7 +109,10 @@ def _load_detail(db: Session, interview_id: int) -> InterviewDetail:
         (f for f in (current.follow_ups if current else []) if f.answer_text is None), None
     )
     feedback = (
-        FeedbackReport.model_validate(interview.feedback) if interview.feedback else None
+        interview_service.feedback_with_highlight_times(
+            FeedbackReport.model_validate(interview.feedback), interview.questions,
+        )
+        if interview.feedback else None
     )
     return InterviewDetail(
         id=interview.id,
