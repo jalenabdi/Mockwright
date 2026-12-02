@@ -94,7 +94,7 @@ def test_interview_generation_uses_fallback_models_in_order(failure, follow_up, 
 
         def generate_content(self, *, model, contents, config):
             self.calls.append(model)
-            assert 0 < config.http_options.timeout <= 15_000
+            assert 0 < config.http_options.timeout <= 8_000
             if model != "last":
                 raise failure
             parsed = SimpleNamespace(question="What changed?", action="follow_up", follow_up="What changed?")
@@ -174,11 +174,11 @@ def test_resilient_generator_keeps_a_good_follow_up():
     assert step == NextStep(follow_up="What did you change yourself?")
 
 
-def test_resilient_generator_moves_on_with_the_bank_when_the_primary_fails():
-    generator = ResilientQuestionGenerator(StubStepGenerator(RuntimeError("Gemini down")), QuestionBank())
+def test_resilient_generator_tries_a_new_question_after_a_failed_follow_up_decision():
+    primary = StubStepGenerator(RuntimeError("Could not decide"))
+    generator = ResilientQuestionGenerator(primary, QuestionBank())
     step = generator.next_step(CONTEXT, ANSWERED, can_follow_up=True, is_last=False)
-    assert step.follow_up is None
-    assert step.next_question in QuestionBank.QUESTIONS
+    assert step == NextStep(next_question="Tell me about a launch you led.")
 
 
 def test_resilient_generator_ignores_a_follow_up_that_is_not_allowed():
@@ -283,7 +283,7 @@ def test_interview_generation_shares_one_deadline_across_fallback_models(monkeyp
     monkeypatch.setattr(question_generator, "get_settings", lambda: SimpleNamespace(
         gemini_api_key="", gemini_fallback_models=("backup", "last"),
     ))
-    monkeypatch.setattr(question_generator, "REQUEST_TIMEOUT_MS", 300)
+    monkeypatch.setattr(question_generator, "QUESTION_BUDGET_MS", 300)
     release = threading.Event()
     calls = []
 
@@ -311,5 +311,37 @@ def test_interview_generation_shares_one_deadline_across_fallback_models(monkeyp
         assert [model for model, _ in calls] == ["primary", "backup", "last"]
         primary_timeout, backup_timeout, hedge_timeout = [timeout for _, timeout in calls]
         assert 0 < hedge_timeout < backup_timeout < primary_timeout <= 300
+    finally:
+        release.set()
+
+
+def test_failed_step_and_move_on_question_share_one_budget(monkeypatch):
+    from backend.app.services import question_generator
+
+    monkeypatch.setattr(question_generator, "get_settings", lambda: SimpleNamespace(gemini_fallback_models=()))
+    monkeypatch.setattr(question_generator, "QUESTION_BUDGET_MS", 400)
+    release = threading.Event()
+    timeouts = []
+
+    class Models:
+        def generate_content(self, *, model, contents, config):
+            timeouts.append(config.http_options.timeout)
+            if contents.startswith("Decide"):
+                time.sleep(0.2)
+                raise errors.ServerError(503, {"error": {"message": "Overloaded"}})
+            release.wait(3)
+            return SimpleNamespace(parsed=SimpleNamespace(question="Too late?"), text=None)
+
+    primary = GeminiQuestionGenerator(client=SimpleNamespace(models=Models()), model="primary")
+    generator = ResilientQuestionGenerator(primary, QuestionBank())
+    started = time.monotonic()
+    try:
+        step = generator.next_step(CONTEXT, ANSWERED, can_follow_up=True, is_last=False)
+        assert step.follow_up is None
+        assert step.next_question in QuestionBank.QUESTIONS
+        assert len(timeouts) == 2
+        step_timeout, question_timeout = timeouts
+        assert 0 < question_timeout <= step_timeout - 180
+        assert time.monotonic() - started < 0.55
     finally:
         release.set()

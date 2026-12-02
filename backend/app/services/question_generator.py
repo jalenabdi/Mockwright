@@ -17,6 +17,7 @@ import logging
 import random
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextvars import ContextVar
 from dataclasses import dataclass
 from math import ceil
 from time import monotonic
@@ -26,7 +27,7 @@ from google.genai import errors, types
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
-from .gemini import REQUEST_TIMEOUT_MS, get_gemini_client, is_retryable
+from .gemini import get_gemini_client, is_retryable
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +224,9 @@ def _clean(text: object) -> str:
 
 # When a request stalls, give the next configured model a chance to answer.
 HEDGE_AFTER_SECONDS = 2.5
+QUESTION_BUDGET_MS = 8_000
 _hedge_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="gemini-question")
+_turn_deadline: ContextVar[float | None] = ContextVar("question_turn_deadline", default=None)
 
 
 class _QuestionDeadlineExceeded(RuntimeError):
@@ -254,7 +257,10 @@ class GeminiQuestionGenerator:
         return self._client
 
     def _generate(self, contents: str, system_instruction: str, schema: type[BaseModel]) -> Any:
-        deadline = monotonic() + REQUEST_TIMEOUT_MS / 1000
+        deadline = _turn_deadline.get()
+        if deadline is None:
+            deadline = monotonic() + QUESTION_BUDGET_MS / 1000
+        _remaining_time(deadline)
         models = tuple(dict.fromkeys((self._model, *get_settings().gemini_fallback_models)))
         return self._hedged_call(
             models, lambda model: self._call(model, contents, system_instruction, schema, deadline), deadline
@@ -305,7 +311,7 @@ class GeminiQuestionGenerator:
                 temperature=0.9,
                 # Keep the provider deadline valid even when the local budget is below its minimum.
                 http_options=types.HttpOptions(
-                    timeout=timeout_ms, headers={"X-Server-Timeout": str(ceil(REQUEST_TIMEOUT_MS / 1000))}
+                    timeout=timeout_ms, headers={"X-Server-Timeout": str(ceil(QUESTION_BUDGET_MS / 1000))}
                 ),
             ),
         )
@@ -346,11 +352,19 @@ class ResilientQuestionGenerator:
     def next_step(
         self, context: InterviewContext, history: Sequence[Turn], *, can_follow_up: bool, is_last: bool
     ) -> NextStep:
+        deadline = monotonic() + QUESTION_BUDGET_MS / 1000
+        token = _turn_deadline.set(deadline)
         try:
             step = self._primary.next_step(context, history, can_follow_up=can_follow_up, is_last=is_last)
         except Exception as error:  # any provider failure: just move on
             logger.warning("Follow-up decision failed, moving on: %s", type(error).__name__)
-            step = NextStep()
+            if is_last:
+                return NextStep()
+            if can_follow_up and monotonic() < deadline:
+                return NextStep(next_question=self.next_question(context, history))
+            return NextStep(next_question=self._fallback.next_question(context, history))
+        finally:
+            _turn_deadline.reset(token)
 
         follow_up = (step.follow_up or "").strip()
         if follow_up and can_follow_up and len(follow_up) <= MAX_QUESTION_LENGTH:
