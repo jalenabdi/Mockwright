@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getToken, WS_URL } from "../lib/api";
+import { getToken, WS_URL, type AnswerTimeline } from "../lib/api";
 
 export type VoiceStatus = "idle" | "connecting" | "listening" | "finishing";
 
@@ -14,6 +14,7 @@ interface ServerEvent {
   text?: string;
   raw?: string;
   duration?: number;
+  words?: AnswerTimeline["words"];
   is_final?: boolean;
   code?: string;
   message?: string;
@@ -40,6 +41,8 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
   const [transcript, setTranscript] = useState("");
   const [rawTranscript, setRawTranscript] = useState("");
   const [speakingSeconds, setSpeakingSeconds] = useState(0);
+  const [words, setWords] = useState<AnswerTimeline["words"]>([]);
+  const [firstAudioFrameSentAt, setFirstAudioFrameSentAt] = useState<number | null>(null);
   const [interim, setInterimState] = useState("");
   const interimRef = useRef("");
   const rawInterimRef = useRef("");
@@ -108,9 +111,14 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
       capture.connect(sink);
       sink.connect(context.destination);
 
+      let sentAudio = false;
       capture.port.onmessage = (event: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
         if (socket.readyState === WebSocket.OPEN && statusRef.current === "listening") {
           socket.send(event.data.pcm);
+          if (!sentAudio) {
+            sentAudio = true;
+            setFirstAudioFrameSentAt(performance.now());
+          }
         }
         const level = Math.min(1, event.data.rms * 6);
         setLevels((previous) => [...previous.slice(1), level]);
@@ -123,6 +131,8 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
   const start = useCallback(async () => {
     if (statusRef.current !== "idle") return;
     const session = ++sessionRef.current;
+    setWords([]);
+    setFirstAudioFrameSentAt(null);
     setError(null);
     setInterim("");
     updateStatus("connecting");
@@ -178,8 +188,10 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
           onSpeechStartRef.current?.();
           if (event.is_final) {
             const duration = event.duration ?? 0;
+            const finalWords = event.words;
             setTranscript((current) => joinTranscript(current, event.text ?? ""));
             setRawTranscript((current) => joinTranscript(current, event.raw ?? ""));
+            if (finalWords?.length) setWords((current) => [...current, ...finalWords]);
             if (Number.isFinite(duration) && duration > 0) {
               setSpeakingSeconds((current) => current + duration);
             }
@@ -237,10 +249,15 @@ export function useVoiceAnswer(interviewId: number, options: { onSpeechStart?: (
     setTranscript("");
     setRawTranscript("");
     setSpeakingSeconds(0);
+    setWords([]);
+    setFirstAudioFrameSentAt(null);
     setError(null);
   }, [teardown]);
 
   useEffect(() => teardown, [teardown]);
 
-  return { status, transcript, setTranscript, rawTranscript, speakingSeconds, interim, levels, error, start, stop, reset };
+  return {
+    status, transcript, setTranscript, rawTranscript, speakingSeconds, words, firstAudioFrameSentAt,
+    interim, levels, error, start, stop, reset,
+  };
 }

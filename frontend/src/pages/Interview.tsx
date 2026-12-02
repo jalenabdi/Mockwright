@@ -6,6 +6,7 @@ import { LevelMeter } from "../components/Waveform";
 import { api, ApiError, type FollowUp, type InterviewDetail, type PresenceDeliveryInput, type Question } from "../lib/api";
 import { FullPageSpinner } from "../lib/auth";
 import { levelLabel, usePageTitle } from "../lib/format";
+import { buildAnswerTimeline } from "../voice/answerTimeline";
 import { wakeAudio } from "../voice/audioMix";
 import { useCamera, type CameraStatus, type Clip } from "../voice/useCamera";
 import { formatClock, useCountdown } from "../voice/useCountdown";
@@ -210,6 +211,7 @@ export default function Interview() {
   const usedTextRef = useRef(false);
   const answerStartedRef = useRef(0);
   const answerSecondsRef = useRef(0);
+  const recordingStartedRef = useRef<number | null>(null);
   const uploadsRef = useRef<Promise<void>[]>([]);
   const startedRef = useRef<string | null>(null);
   const finishHandledRef = useRef(true); // false while an answer is waiting to be saved
@@ -268,7 +270,12 @@ export default function Interview() {
     void startCamera();
   }, [startCamera]);
 
-  const startCameraClip = camera.startClip;
+  const startClip = camera.startClip;
+  const startCameraClip = useCallback(() => {
+    const startedAt = startClip();
+    // When the question's clip is still running, keep its original start.
+    if (startedAt !== undefined) recordingStartedRef.current = startedAt;
+  }, [startClip]);
 
   const currentLine = useCallback((): SpokenLine | null => {
     if (!question) return null;
@@ -333,6 +340,7 @@ export default function Interview() {
   /** The question is over: finish its video and upload it in the background. */
   const closeQuestionVideo = useCallback(
     async (interviewId: number, closed: Question) => {
+      recordingStartedRef.current = null;
       const clip: Clip | null = await camera.stopClip();
       if (!clip) return;
       uploadsRef.current.push(
@@ -416,10 +424,18 @@ export default function Interview() {
           raw_transcript: Array.from(voice.rawTranscript).slice(0, MAX_RAW_TRANSCRIPT_LENGTH).join(""),
           speaking_seconds: voice.speakingSeconds > 0 ? Math.min(MAX_DELIVERY_SECONDS, voice.speakingSeconds) : null,
           answer_seconds: answerSecondsRef.current,
+          timeline: buildAnswerTimeline(
+            camera.recording ? recordingStartedRef.current : null,
+            voice.firstAudioFrameSentAt,
+            voice.words,
+          ),
         }
       : undefined;
     void save({ text, delivery });
-  }, [phase, voice.status, voice.transcript, voice.rawTranscript, voice.speakingSeconds, mode, typed, save]);
+  }, [
+    phase, voice.status, voice.transcript, voice.rawTranscript, voice.speakingSeconds,
+    voice.firstAudioFrameSentAt, voice.words, camera.recording, mode, typed, save,
+  ]);
 
   const setMode = useCallback(
     (next: Mode) => {
