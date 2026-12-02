@@ -1,13 +1,12 @@
 """Generate filler-word norms from natural conversational speech."""
 
 import json
-import re
 import sys
 import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import quantiles
-from typing import Any
+from typing import Any, Iterator
 
 from datasets.download.download_manager import DownloadManager
 
@@ -21,7 +20,6 @@ REVISION = "cae5c0617b2e225422076599ef99516b73c637e3"
 LICENSE = "CC-BY-4.0"
 SHARDS = ("shard-00000.tar", "shard-00001.tar")
 MIN_WORDS = 60
-_SENTENCE = re.compile(r".+?(?:[.!?]+(?=\s|$)|$)", re.DOTALL)
 
 
 def _dataset_urls() -> list[str]:
@@ -29,8 +27,7 @@ def _dataset_urls() -> list[str]:
     return [f"{base}/{shard}" for shard in SHARDS]
 
 
-def _transcripts(archives: list[str]) -> list[str]:
-    transcripts: list[str] = []
+def _records(archives: list[str]) -> Iterator[dict[str, Any]]:
     for archive in archives:
         with tarfile.open(archive) as tar:
             for member in tar:
@@ -39,34 +36,51 @@ def _transcripts(archives: list[str]) -> list[str]:
                 file = tar.extractfile(member)
                 if file is None:
                     continue
-                record: dict[str, Any] = json.load(file)
-                transcripts.extend(
-                    transcript["text"]
-                    for transcript in record["transcripts"].values()
-                )
-    return transcripts
+                yield json.load(file)
 
 
-def _samples(transcript: str) -> list[str]:
-    """Merge consecutive speaker utterances until every sample has 60+ words."""
+def _timed_turns(record: dict[str, Any]) -> list[tuple[str, str]]:
+    timed_words: list[tuple[float, float, str, str]] = []
+    for speaker, transcript in record["transcripts"].items():
+        timed_words.extend(
+            (word["start"], word["end"], speaker, word["word"])
+            for word in transcript["words"]
+            if word["word"].strip()
+        )
+    timed_words.sort(key=lambda word: (word[0], word[1], word[2]))
+
+    turns: list[tuple[str, str]] = []
+    speaker: str | None = None
+    words: list[str] = []
+    for _, _, word_speaker, word in timed_words:
+        if word_speaker != speaker:
+            if speaker is not None:
+                turns.append((speaker, " ".join(words)))
+            speaker = word_speaker
+            words = []
+        words.append(word)
+    if speaker is not None:
+        turns.append((speaker, " ".join(words)))
+    return turns
+
+
+def _samples(turns: list[tuple[str, str]]) -> list[str]:
+    """Merge only adjacent turns by one speaker until a sample reaches 60 words."""
     samples: list[str] = []
-    pending: list[str] = []
+    pending_speaker: str | None = None
+    pending_turns: list[str] = []
     pending_words = 0
-    for match in _SENTENCE.finditer(transcript):
-        utterance = match.group().strip()
-        if not utterance:
-            continue
-        pending.append(utterance)
-        pending_words += measure_turn(None, utterance, None, 0)["words"]
-        if pending_words >= MIN_WORDS:
-            samples.append(" ".join(pending))
-            pending = []
+    for speaker, turn in turns:
+        if speaker != pending_speaker:
+            pending_speaker = speaker
+            pending_turns = []
             pending_words = 0
-    if pending:
-        if samples:
-            samples[-1] = f"{samples[-1]} {' '.join(pending)}"
-        elif pending_words >= MIN_WORDS:
-            samples.append(" ".join(pending))
+        pending_turns.append(turn)
+        pending_words += measure_turn(None, turn, None, 0)["words"]
+        if pending_words >= MIN_WORDS:
+            samples.append(" ".join(pending_turns))
+            pending_turns = []
+            pending_words = 0
     return samples
 
 
@@ -78,7 +92,7 @@ def _write_norms(sample_size: int, p75: float, p95: float) -> None:
 
 Dataset revision: {REVISION}
 Licence: {LICENSE}
-Sample size: {sample_size} merged speaker utterances of at least {MIN_WORDS} words
+Sample size: {sample_size} timed speaker-turn samples of at least {MIN_WORDS} words
 Generated: {date}
 """
 
@@ -93,8 +107,8 @@ MIN_WORDS_FOR_LEVEL = {MIN_WORDS}
 def main() -> None:
     archives = DownloadManager().download(_dataset_urls())
     rates: list[float] = []
-    for transcript in _transcripts(archives):
-        for sample in _samples(transcript):
+    for record in _records(archives):
+        for sample in _samples(_timed_turns(record)):
             turn = measure_turn(None, sample, None, 0)
             rates.append(sum(turn["fillers"].values()) * 100 / turn["words"])
 
