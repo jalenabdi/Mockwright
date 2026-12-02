@@ -11,8 +11,11 @@ from backend.app.services.delivery import aggregate_delivery, measure_turn, stri
         ("Erm, I did it.", {"erm": 1}),
         ("You know, we shipped it. It worked, you know.", {"you know": 2}),
         ("You know the answer. Do you know? Did you know it? I think you know.", {}),
+        ("You know, as I do, the answer.", {}),
         ("It was, like, huge.", {"like": 1}),
+        ("It was — like — huge. It was - like - difficult.", {"like": 2}),
         ("Like, this was difficult.", {"like": 1}),
+        ("Like, but don't share, the post.", {}),
         (
             "I would like tea. I like tea. We like it. They like tea. You like tea. "
             "Like to help. It looks like rain. Look like rain. Feels like rain. "
