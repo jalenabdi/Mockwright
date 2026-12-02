@@ -238,7 +238,7 @@ def _clean_answer(answer_text: str) -> str:
 
 def save_answer(
     db: Session, interview_id: int, question_id: int, answer_text: str,
-    *, delivery: DeliveryTurn | None = None,
+    *, delivery: DeliveryTurn | None = None, timeline: dict | None = None,
 ) -> Answer:
     """Save the answer to the current main question.
 
@@ -259,7 +259,7 @@ def save_answer(
         if question.question_order != interview.current_question_position:
             raise QuestionOutOfOrderError(f"Question {question_id!r} is not the current question.")
 
-        answer = Answer(interview_question_id=question_id, answer_text=text)
+        answer = Answer(interview_question_id=question_id, answer_text=text, timeline=timeline)
         db.add(answer)
         if delivery is not None:
             record_delivery(db, question_id, delivery)
@@ -276,7 +276,7 @@ def save_answer(
 
 def save_follow_up_answer(
     db: Session, interview_id: int, question_id: int, follow_up_id: int, answer_text: str,
-    *, delivery: DeliveryTurn | None = None,
+    *, delivery: DeliveryTurn | None = None, timeline: dict | None = None,
 ) -> FollowUp:
     """Save the answer to the open follow-up on the current question."""
     text = _clean_answer(answer_text)
@@ -299,6 +299,7 @@ def save_follow_up_answer(
             raise QuestionOutOfOrderError(f"Follow-up {follow_up_id!r} is not on the current question.")
 
         follow_up.answer_text = text
+        follow_up.timeline = timeline
         if delivery is not None:
             record_delivery(db, question_id, delivery)
         db.commit()

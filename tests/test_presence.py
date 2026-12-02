@@ -1,7 +1,7 @@
 import pytest
 from sqlalchemy import select
 
-from backend.app.models import PresenceReport
+from backend.app.models import Answer, FollowUp, PresenceReport
 
 
 VOICE_DELIVERY = {
@@ -52,6 +52,52 @@ def test_invalid_answer_delivery_is_rejected(client, auth_headers, start_intervi
     interview = start_interview()
     response = _answer(client, auth_headers, interview, delivery={**VOICE_DELIVERY, **invalid})
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"video_offset_seconds": -0.1},
+        {"video_offset_seconds": 1800.1},
+        {"video_offset_seconds": "1"},
+        {"words": [["word", 0, 1]] * 3001},
+        {"words": [["x" * 65, 0, 1]]},
+        {"words": [["word", -0.1, 1]]},
+        {"words": [["word", 0, 900.1]]},
+        {"words": [["word", "0", 1]]},
+        {"words": [["word", 0, True]]},
+        {"words": [["word", 0]]},
+    ],
+)
+def test_invalid_answer_timeline_is_rejected(client, auth_headers, start_interview, invalid):
+    response = _answer(
+        client, auth_headers, start_interview(),
+        delivery={**VOICE_DELIVERY, "timeline": {"video_offset_seconds": 0, "words": [], **invalid}},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][:3] == ["body", "delivery", "timeline"]
+
+
+def test_timelines_are_stored_on_the_main_and_follow_up_answers(
+    client, auth_headers, start_interview, question_generator, session_factory,
+):
+    interview = start_interview()
+    question_generator.follow_ups = ["How did it go?"]
+    main_timeline = {"video_offset_seconds": 2.5, "words": [["We", 0, 0.3], ["shipped.", 0.3, 1]]}
+    follow_up_timeline = {"video_offset_seconds": 45, "words": [["Well.", 0, 0.5]]}
+    main = _answer(client, auth_headers, interview, delivery={**VOICE_DELIVERY, "timeline": main_timeline})
+    assert main.status_code == 201, main.text
+    follow_up_id = main.json()["follow_up"]["id"]
+    follow_up = _answer(
+        client, auth_headers, interview, follow_up_id=follow_up_id, answer_text="Well.",
+        delivery={**VOICE_DELIVERY, "timeline": follow_up_timeline},
+    )
+    assert follow_up.status_code == 201, follow_up.text
+    assert "timeline" not in main.text
+    assert "timeline" not in follow_up.text
+    with session_factory() as db:
+        assert db.get(Answer, main.json()["answer"]["id"]).timeline == main_timeline
+        assert db.get(FollowUp, follow_up_id).timeline == follow_up_timeline
 
 
 def test_answer_validation_response_redacts_the_raw_transcript(client, auth_headers, start_interview):
