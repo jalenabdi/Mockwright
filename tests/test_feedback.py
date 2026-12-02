@@ -144,6 +144,7 @@ def test_saved_report_keeps_a_grade_for_each_question(client, auth_headers, comp
         "quote": "Answer number 1",
         "note": "You answered directly.",
         "part": 0,
+        "start_seconds": None,
     }]
 
 
@@ -262,12 +263,18 @@ def test_gemini_feedback_grades_each_question_in_order():
             "score": 85,
             "comment": "Specific launch with your own decisions.",
             "highlights": [],
+            "went_well": "",
+            "missing": "",
+            "how_to_improve": "",
         },
         {
             "question_number": 2,
             "score": 40,
             "comment": "Too short: no situation or result.",
             "highlights": [],
+            "went_well": "",
+            "missing": "",
+            "how_to_improve": "",
         },
     ]
 
@@ -355,10 +362,36 @@ def test_gemini_feedback_keeps_verified_highlights_and_drops_invented_quotes():
         "quote": "shipped checkout",
         "note": "You clearly owned the delivery.",
         "part": 0,
+        "start_seconds": None,
     }]
 
 
-def test_raw_gemini_response_drops_malformed_highlights_without_rejecting_report():
+def test_feedback_prompt_requires_question_summaries_and_low_score_deductions():
+    instruction = gemini_feedback.SYSTEM_INSTRUCTION
+    assert "For every question, whatever its score" in instruction
+    assert 'went_well: Describe what genuinely worked in this answer. Use "" if nothing worked.' in instruction
+    assert "missing: Name the concrete content a strong answer to this question would have included" in instruction
+    assert "how_to_improve: Give one or two sentences on how to rework this answer." in instruction
+    assert "As with next_step, focus on structure, specificity, results, ownership, or relevance" in instruction
+    assert "never on filler words, pace, grammar, or delivery" in instruction
+    assert "When a question's score is below 60, give at least 2 deduction highlights whenever the answer contains passages that cost points." in instruction
+    assert "When the main problem is what was left out, state the omission concretely in missing." in instruction
+
+
+@pytest.mark.parametrize(("summary", "expected"), [
+    (
+        {
+            "went_well": "  You identified checkout v2. ",
+            "missing": " The launch outcome and how you measured it. ",
+            "how_to_improve": " Describe what changed after checkout v2 shipped. ",
+        },
+        ("You identified checkout v2.", "The launch outcome and how you measured it.",
+         "Describe what changed after checkout v2 shipped."),
+    ),
+    ({}, ("", "", "")),
+    ({"went_well": 42, "missing": None, "how_to_improve": ["Add a result."]}, ("", "", "")),
+])
+def test_raw_gemini_response_tolerates_malformed_highlights_and_summaries(summary, expected):
     raw_report = {
         "relevance_score": 10,
         "star_structure_score": 11,
@@ -372,6 +405,7 @@ def test_raw_gemini_response_drops_malformed_highlights_without_rejecting_report
             "question_number": 1,
             "score": 72,
             "comment": "Clear story, but no result.",
+            **summary,
             "highlights": [
                 {
                     "kind": "strength",
@@ -410,11 +444,14 @@ def test_raw_gemini_response_drops_malformed_highlights_without_rejecting_report
 
     report = generator.generate(CONTEXT, TURNS)
 
-    assert [highlight.model_dump() for highlight in report.question_grades[0].highlights] == [{
+    grade = report.question_grades[0]
+    assert (grade.went_well, grade.missing, grade.how_to_improve) == expected
+    assert [highlight.model_dump() for highlight in grade.highlights] == [{
         "kind": "strength",
         "quote": "shipped checkout",
         "note": "You clearly owned the delivery.",
         "part": 0,
+        "start_seconds": None,
     }]
 
 
@@ -458,6 +495,26 @@ def test_old_question_grades_without_highlights_still_load():
     })
 
     assert grade.highlights == []
+
+
+def test_old_report_with_highlights_loads_without_summaries_or_timestamps():
+    stored_report = REPORT.model_dump(exclude={"question_grades"})
+    stored_report["question_grades"] = [{
+        "question_number": 1,
+        "score": 70,
+        "comment": "A solid answer.",
+        "highlights": [{
+            "kind": "strength",
+            "quote": "shipped checkout",
+            "note": "You clearly owned the delivery.",
+            "part": 0,
+        }],
+    }]
+
+    grade = FeedbackReport.model_validate(stored_report).question_grades[0]
+
+    assert (grade.went_well, grade.missing, grade.how_to_improve) == ("", "", "")
+    assert grade.highlights[0].start_seconds is None
 
 
 def test_feedback_uses_dedicated_model_then_existing_fallback_chain(monkeypatch):

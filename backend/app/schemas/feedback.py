@@ -16,6 +16,10 @@ class AnswerHighlight(BaseModel):
     )
     note: str = Field(min_length=1, description="One sentence explaining the highlight to the candidate.")
     part: int = Field(ge=0, description="0 for the main answer; n for follow-up answer n.")
+    start_seconds: float | None = Field(
+        default=None,
+        description="Seconds into the question's recording where the quote starts; set when the report is read, null when unknown",
+    )
 
 
 class QuestionGrade(BaseModel):
@@ -30,6 +34,9 @@ class QuestionGrade(BaseModel):
         default_factory=list,
         description="Verified passages from this answer. Empty for reports saved before highlights existed.",
     )
+    went_well: str = Field(default="", description="What genuinely worked in this answer, or empty if nothing did.")
+    missing: str = Field(default="", description="Concrete content a strong answer to this question would have included.")
+    how_to_improve: str = Field(default="", description="One or two sentences on how to rework this answer.")
 
 
 class FeedbackReport(BaseModel):
